@@ -14,8 +14,8 @@
 <link rel="icon" href="/brand/icons/icon.svg" type="image/svg+xml">
 <title>Eurokids JMD — Hub</title>
 <link rel="preconnect" href="https://saqefzgnvznuurupqpsw.supabase.co" crossorigin>
-<link rel="stylesheet" href="/brand/hub.css?v=135">
-<link rel="prefetch" href="/brand/enquiries.js?v=135" as="script">
+<link rel="stylesheet" href="/brand/hub.css?v=136">
+<link rel="prefetch" href="/brand/enquiries.js?v=136" as="script">
 </head>
 <body>
 <div id="stage"><div class="page"><div class="loading">Loading…</div></div></div>
@@ -7285,7 +7285,8 @@ function nyRow(r){
         : '<span class="hint">—</span>'}</td>
     <td>${r.parent_confirmed_at
         ? `<span class="chip c-good" title="${esc(fmtWhenShort(r.parent_confirmed_at))}">told</span>`
-        : r.agreement_id ? '<span class="chip c-warn">not told</span>' : ''}</td>
+        : r.agreement_id ? '<span class="chip c-warn">not told</span>' : ''}${r.agreement_id
+        ? ` <a style="cursor:pointer;font-size:12px" onclick="nyPreview('${esc(r.agreement_id)}')">see email</a>` : ''}</td>
     <td>${r.leaving ? '' : nyEpms(r)}</td>
     <td class="r" style="white-space:nowrap">${r.leaving ? ''
       : (r.fee_check === 'to_apply'
@@ -7313,6 +7314,38 @@ function nyEpms(r){
   if (r.fee_check === 'epms_lower') return g + ` <span class="chip c-crit">EPMS bills less</span>`
     + sub(`bills ${money(r.next_year_billed)}, ${money(-Number(r.concession_needed))} under the agreed fee`);
   return g;
+}
+
+/* The email, as the parent will get it, before they get it. Built by the
+   same code that sends it, so what is shown is what goes. */
+async function nyPreview(agreementId){
+  const row = NY.rows.find(x => x.agreement_id === agreementId);
+  const r = await feesApi('/api/fees/agreement', { action: 'confirm', agreement_id: agreementId, preview: true });
+  if (!r.ok) return alert(r.error || 'Could not build the email.');
+  const to = r.to || [];
+  openDrawer('Email to the parent', row ? row.child_name : '');
+  el('drawer-body').innerHTML = `
+    <div class="hint" style="padding:0 0 4px">To: <strong>${to.length ? esc(to.join(', '))
+        : '<span style="color:var(--crit)">nobody — there is no usable parent email on this family</span>'}</strong></div>
+    <div class="hint" style="padding:0 0 12px">Subject: <strong>${esc(r.subject || '')}</strong>${r.already_sent_at
+        ? `<br><span style="color:var(--crit)">Already sent on ${esc(fmtWhenShort(r.already_sent_at))}. Sending again sends this version.</span>` : ''}</div>
+    <div style="border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff">
+      <iframe style="width:100%;height:64vh;border:0" sandbox="" srcdoc="${esc(r.preview_html || '')}"></iframe>
+    </div>`;
+  el('drawer-foot').innerHTML = `
+    <button class="btn" id="ny-go" ${to.length ? '' : 'disabled'}>${r.already_sent_at ? 'Send it again' : 'Send to the parent'}</button>
+    ${row ? '<button class="btn line" id="ny-edit">Change the figures</button>' : ''}
+    <button class="btn line" id="ny-pclose">Close</button>`;
+  el('ny-pclose').onclick = closeDrawer;
+  if (el('ny-edit')) el('ny-edit').onclick = () => nyAgree(row.child_id);
+  el('ny-go').onclick = async () => {
+    const b = el('ny-go'); b.disabled = true; b.textContent = 'Sending…';
+    const out = await feesApi('/api/fees/agreement',
+      { action: 'confirm', agreement_id: agreementId, resend: !!r.already_sent_at });
+    if (!out.ok) { b.disabled = false; b.textContent = 'Try again'; return alert('It did not go:\n\n' + (out.error || 'unknown')); }
+    b.textContent = `Sent to ${(out.sent_to || []).join(', ')}`;
+    el('ny-pclose').onclick = () => { closeDrawer(); tabNextYear(); };
+  };
 }
 
 async function nyApply(agreementId){
@@ -7408,7 +7441,7 @@ function nyAgree(childId){
 
   el('drawer-foot').innerHTML = `
     <button class="btn" id="ny-save">Save</button>
-    <button class="btn line" id="ny-send">Save &amp; tell the parent</button>
+    <button class="btn line" id="ny-send">Save &amp; preview the email</button>
     <button class="btn line" id="ny-close">Close</button>`;
   el('ny-close').onclick = closeDrawer;
   el('ny-save').onclick = () => nySave(childId, false);
@@ -7432,16 +7465,9 @@ async function nySave(childId, alsoSend){
     const r = await feesApi('/api/fees/agreement', body);
     if (!r.ok) { alert(r.error || 'Could not save it.'); return; }
 
-    if (alsoSend) {
-      let sent = await feesApi('/api/fees/agreement',
-        { action: 'confirm', agreement_id: r.agreement.agreement_id });
-      if (!sent.ok && sent.already_sent_at
-          && confirm((sent.error || 'Already sent.') + '\n\nSend it again with the new figure?')) {
-        sent = await feesApi('/api/fees/agreement',
-          { action: 'confirm', agreement_id: r.agreement.agreement_id, resend: true });
-      }
-      if (!sent.ok) alert('Saved, but the email did not go:\n\n' + (sent.error || 'unknown'));
-    }
+    // Saved first, then shown. Nothing is emailed from here: the parent only
+    // hears once somebody has looked at the message and pressed Send.
+    if (alsoSend) { await tabNextYear(); return nyPreview(r.agreement.agreement_id); }
     closeDrawer();
     await tabNextYear();
   } finally { btns.forEach(b => b && (b.disabled = false)); }
@@ -7544,7 +7570,7 @@ async function tabFees(){
 
 boot();
 </script>
-<script src="/brand/enquiries.js?v=135"></script>
+<script src="/brand/enquiries.js?v=136"></script>
 <script>
   // Installable: registers the service worker that caches the app shell so the
   // hub opens instantly from a phone or desktop home screen.

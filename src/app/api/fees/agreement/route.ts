@@ -26,6 +26,8 @@ const SERVICE_ROLE = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 const ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
 const NEXT_YEAR = "27-28";
+// As a parent reads it: 2027–28, not our shorthand.
+const YEAR_LONG = `20${NEXT_YEAR.slice(0, 2)}–${NEXT_YEAR.slice(3)}`;
 
 type Who = { id: string; name: string };
 
@@ -152,6 +154,56 @@ export async function POST(req: NextRequest) {
 
     const { data: row } = await a.from("v_next_year").select("*").eq("child_id", ag.child_id).maybeSingle();
     const to = [row?.parent_email1, row?.parent_email2].filter(isRealAddress) as string[];
+    const line = (k: string, v: string, strong = false) =>
+      `<tr><td style="padding:7px 0;color:#4B5563">${k}</td>`
+      + `<td style="padding:7px 0;text-align:right${strong ? ";font-weight:700;font-size:16px" : ""}">${v}</td></tr>`;
+
+    const bodyHtml = `
+      <p>Dear Parent,</p>
+      <p>Thank you for coming in to discuss ${esc(ag.child_name || "your child")}&rsquo;s place for the
+         ${esc(YEAR_LONG)} academic year. This is a note of what we agreed, so that
+         we both have the same figure written down.</p>
+      <table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:14px">
+        ${line("Class from April 2027", esc(ag.next_program_name || "—"))}
+        ${ag.gross_fee ? line("Full fee for the year", money(ag.gross_fee)) : ""}
+        ${Number(ag.eurokids_discount) > 0 ? line("EuroKids scheme", `<span style="color:#15803D">− ${money(ag.eurokids_discount)}</span>`) : ""}
+        ${Number(ag.franchisee_discount) > 0 ? line("Concession from the school", `<span style="color:#15803D">− ${money(ag.franchisee_discount)}</span>`) : ""}
+        <tr><td style="padding:12px 0;border-top:2px solid #1A202C;font-weight:700">Agreed fee for the year</td>
+            <td style="padding:12px 0;border-top:2px solid #1A202C;text-align:right;font-weight:700;font-size:17px">${money(ag.final_fee)}</td></tr>
+        ${ag.instalments ? `<tr><td colspan="2" style="padding-top:10px;color:#4B5563;font-size:13px">Payable: ${esc(ag.instalments)}</td></tr>` : ""}
+      </table>
+      <p style="font-size:13px;color:#4B5563">This is the fee we have agreed for the year. Your child&rsquo;s place
+         will be moved up to the new class on the school&rsquo;s records closer to April.</p>
+      <p style="font-size:13px;color:#4B5563">If any of the above does not match your understanding, please tell us
+         now rather than later — call ${phoneLinks("font-weight:700;text-decoration:none;color:#A8120B")}
+         or reply to this email.</p>`;
+
+    const text = [
+      "Dear Parent,",
+      "",
+      `A note of what we agreed for ${ag.child_name} for ${YEAR_LONG}:`,
+      "",
+      `Class from April 2027: ${ag.next_program_name || "—"}`,
+      ...(ag.gross_fee ? [`Full fee for the year: ${money(ag.gross_fee)}`] : []),
+      ...(Number(ag.eurokids_discount) > 0 ? [`EuroKids scheme: -${money(ag.eurokids_discount)}`] : []),
+      ...(Number(ag.franchisee_discount) > 0 ? [`Concession from the school: -${money(ag.franchisee_discount)}`] : []),
+      `Agreed fee for the year: ${money(ag.final_fee)}`,
+      ...(ag.instalments ? [`Payable: ${ag.instalments}`] : []),
+      "",
+      "If any of this does not match your understanding, please tell us now rather than later.",
+      plainFooter(SCHOOL_EMAIL),
+    ].join("\n");
+
+    const subject = `Fee agreed for ${ag.child_name} — ${YEAR_LONG} | ${SCHOOL_NAME}`;
+    const html = renderEmail({ title: "The fee we agreed", subtitle: `${ag.child_name} · ${YEAR_LONG}`,
+      theme: "school", bodyHtml, contactEmail: SCHOOL_EMAIL });
+
+    // Look before it goes. Exactly the message that would be sent, built by
+    // the same code, and nothing leaves: no mail, no stamp on the agreement.
+    if (b.preview === true) {
+      return NextResponse.json({ ok: true, preview_html: html, subject, to, already_sent_at: ag.confirmed_at || null });
+    }
+
     if (!to.length) {
       return NextResponse.json({ ok: false,
         error: "There is no usable parent email on this family, so there is nobody to send it to." }, { status: 400 });
@@ -167,53 +219,7 @@ export async function POST(req: NextRequest) {
         already_sent_at: ag.confirmed_at }, { status: 409 });
     }
 
-    const line = (k: string, v: string, strong = false) =>
-      `<tr><td style="padding:7px 0;color:#4B5563">${k}</td>`
-      + `<td style="padding:7px 0;text-align:right${strong ? ";font-weight:700;font-size:16px" : ""}">${v}</td></tr>`;
-
-    const bodyHtml = `
-      <p>Dear Parent,</p>
-      <p>Thank you for coming in to discuss ${esc(ag.child_name || "your child")}&rsquo;s place for the
-         ${esc(NEXT_YEAR.replace("-", "–"))} academic year. This is a note of what we agreed, so that
-         we both have the same figure written down.</p>
-      <table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:14px">
-        ${line("Class from April 2027", esc(ag.next_program_name || "—"))}
-        ${ag.gross_fee ? line("Full fee for the year", money(ag.gross_fee)) : ""}
-        ${Number(ag.eurokids_discount) > 0 ? line("EuroKids scheme", `<span style="color:#15803D">− ${money(ag.eurokids_discount)}</span>`) : ""}
-        ${Number(ag.franchisee_discount) > 0 ? line("Concession from the school", `<span style="color:#15803D">− ${money(ag.franchisee_discount)}</span>`) : ""}
-        <tr><td style="padding:12px 0;border-top:2px solid #1A202C;font-weight:700">Agreed fee for the year</td>
-            <td style="padding:12px 0;border-top:2px solid #1A202C;text-align:right;font-weight:700;font-size:17px">${money(ag.final_fee)}</td></tr>
-        ${ag.instalments ? `<tr><td colspan="2" style="padding-top:10px;color:#4B5563;font-size:13px">Payable: ${esc(ag.instalments)}</td></tr>` : ""}
-      </table>
-      <p style="font-size:13px;color:#4B5563">This is the fee we have agreed for the year. Your child&rsquo;s place
-         will be moved up to the new class on the school&rsquo;s records closer to April, and the first
-         instalment is not due until then.</p>
-      <p style="font-size:13px;color:#4B5563">If any of the above does not match your understanding, please tell us
-         now rather than later — call ${phoneLinks("font-weight:700;text-decoration:none;color:#A8120B")}
-         or reply to this email.</p>`;
-
-    const text = [
-      "Dear Parent,",
-      "",
-      `A note of what we agreed for ${ag.child_name} for ${NEXT_YEAR}:`,
-      "",
-      `Class from April 2027: ${ag.next_program_name || "—"}`,
-      ...(ag.gross_fee ? [`Full fee for the year: ${money(ag.gross_fee)}`] : []),
-      ...(Number(ag.eurokids_discount) > 0 ? [`EuroKids scheme: -${money(ag.eurokids_discount)}`] : []),
-      ...(Number(ag.franchisee_discount) > 0 ? [`Concession from the school: -${money(ag.franchisee_discount)}`] : []),
-      `Agreed fee for the year: ${money(ag.final_fee)}`,
-      ...(ag.instalments ? [`Payable: ${ag.instalments}`] : []),
-      "",
-      "If any of this does not match your understanding, please tell us now rather than later.",
-      plainFooter(SCHOOL_EMAIL),
-    ].join("\n");
-
-    const r = await sendMail({
-      to, subject: `Fee agreed for ${ag.child_name} — ${NEXT_YEAR.replace("-", "–")} | ${SCHOOL_NAME}`,
-      html: renderEmail({ title: "The fee we agreed", subtitle: `${ag.child_name} · ${NEXT_YEAR.replace("-", "–")}`,
-        theme: "school", bodyHtml, contactEmail: SCHOOL_EMAIL }),
-      text,
-    });
+    const r = await sendMail({ to, subject, html, text });
     if (!r.ok) return NextResponse.json({ ok: false, error: r.error || "The email did not go." }, { status: 502 });
 
     await a.from("fee_agreement")
