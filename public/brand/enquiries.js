@@ -1074,8 +1074,34 @@ async function renderDupeBanner(){
 }
 
 /* ── the enquiry sheet ───────────────────────────────────────── */
+/* Which enquiry the sheet is showing, and the switch that kills the last
+   one's listeners.
+
+   On 28 Nov 2026 one family's details were written over four others. The
+   sheet is a single element that every enquiry is drawn into in turn, and
+   each time one was opened its auto-save listeners were added to that
+   element and never taken off. So after opening five families, one change
+   in the fifth ran five saves — one per family ever opened — and every one
+   of them read the form on screen and wrote it to ITS OWN id. Five rows,
+   one family's name, phone, parents and date of birth.
+
+   Three things stop it, any one of which would have been enough:
+     1. the previous sheet's listeners are aborted when the next one opens;
+     2. a save refuses to run unless the form on screen carries its own id;
+     3. the database refuses an edit that turns one enquiry into a copy of
+        another (trigger enquiry_refuse_copy), and keeps every earlier
+        version of a row (enquiry_history).                                */
+let _enOpen = { id: null, ac: null };
+
 async function openEnquiry(id, opts = {}){
   const s = getSb().schema('eurokids');
+  // Whatever the sheet on screen still owes the database goes now, while
+  // the form it would read is still that enquiry's form.
+  if (typeof _flushDrawer === 'function') { try { _flushDrawer(); } catch (_) {} }
+  _flushDrawer = null;
+  if (_enOpen.ac) _enOpen.ac.abort();
+  const ac = new AbortController();
+  _enOpen = { id, ac };
   const body = openDrawer('Enquiry', '');
 
   // "Loading…" that never goes away tells nobody anything.
@@ -1176,7 +1202,7 @@ async function openEnquiry(id, opts = {}){
   const sec = (k, title, inner) => `<div class="grp sec s-${k}"><div class="box">
       <div class="sechd"><span class="dot"></span>${title}</div>${grid(inner)}</div></div>`;
 
-  body.innerHTML = `
+  body.innerHTML = `<input type="hidden" id="en-id" value="${Number(id)}">
     ${e.has_intake_photo ? `<div class="grp"><div class="box" style="padding:0;overflow:hidden">
       <img id="en-photo" alt="Taken at the desk when this form was submitted"
            style="width:100%;display:block;background:var(--fill);aspect-ratio:16/10;object-fit:cover">
@@ -1502,6 +1528,10 @@ async function openEnquiry(id, opts = {}){
 
   const val = i => (el(i).value || '').trim() || null;
   const save = async (extra = {}) => {
+    // This closure belongs to one enquiry. It may only read the form if the
+    // form on screen is that enquiry's, and only while its sheet is the live
+    // one. Checked before a single field is read.
+    if (ac.signal.aborted || _enOpen.id !== id || el('en-id')?.value !== String(Number(id))) return 'same';
     const patch = {
       status: el('en-status').value, sentiment: Number(el('en-sent').value), follow_up_on: val('en-follow'),
       updated_by: val('en-by') || who(), academic_year: el('en-ay').value,
@@ -1597,15 +1627,16 @@ async function openEnquiry(id, opts = {}){
   // The note box is its own thing with its own button — it must never drag
   // the whole enquiry into a save on every keystroke.
   const mine = t => t && t.closest('.drawer') && t.id !== 'en-note' && !t.closest('#en-timeline');
-  body.addEventListener('change', ev => { if (mine(ev.target)) queue(250); });
+  const live = { signal: ac.signal };   // gone the moment another enquiry opens
+  body.addEventListener('change', ev => { if (mine(ev.target)) queue(250); }, live);
   body.addEventListener('input', ev => {
     const t = ev.target; if (!mine(t)) return;
     queue(t.tagName === 'INPUT' && /text|tel|email|search/.test(t.type || 'text') ? 900 : 250);
-  });
+  }, live);
   // Chips and segmented buttons toggle a class rather than firing `change`.
-  body.addEventListener('click', ev => { if (ev.target.closest('.chip, .seg button')) queue(250); });
+  body.addEventListener('click', ev => { if (ev.target.closest('.chip, .seg button')) queue(250); }, live);
   // Clicking away from a field you were typing in means you are done with it.
-  body.addEventListener('focusout', ev => { if (mine(ev.target) && _dirty) flush(); });
+  body.addEventListener('focusout', ev => { if (mine(ev.target) && _dirty) flush(); }, live);
 
   el('en-save').onclick = () => flush();
   _flushDrawer = () => { if (_dirty || _busy) flush(); };
