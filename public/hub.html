@@ -14,8 +14,8 @@
 <link rel="icon" href="/brand/icons/icon.svg" type="image/svg+xml">
 <title>Eurokids JMD — Hub</title>
 <link rel="preconnect" href="https://saqefzgnvznuurupqpsw.supabase.co" crossorigin>
-<link rel="stylesheet" href="/brand/hub.css?v=138">
-<link rel="prefetch" href="/brand/enquiries.js?v=138" as="script">
+<link rel="stylesheet" href="/brand/hub.css?v=139">
+<link rel="prefetch" href="/brand/enquiries.js?v=139" as="script">
 </head>
 <body>
 <div id="stage"><div class="page"><div class="loading">Loading…</div></div></div>
@@ -730,7 +730,11 @@ function renderApp(){
     const main = el('main'), bar = el('tbar');
     const onScroll = () => bar.classList.toggle('edge', (window.innerWidth < 768 ? window.scrollY : main.scrollTop) > 36);
     main.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('scroll', onScroll, { passive: true });
+    // One window listener for the life of the page. Added here, it stacked a
+    // new copy — holding a detached bar — every time the shell was rebuilt on
+    // switching app.
+    window._tbScroll = onScroll;
+    if (!window._tbScrollBound) { window._tbScrollBound = true; window.addEventListener('scroll', () => window._tbScroll && window._tbScroll(), { passive: true }); }
     el('sb').addEventListener('click', e => { const b = e.target.closest('.sb-i[data-tab]'); if (!b) return; tab = b.dataset.tab; renderApp(); });
   }
   // mark the current item everywhere it appears
@@ -4166,9 +4170,12 @@ async function handOver(id){
   };
   el('ho-bank').onclick = async () => {
     if (!confirm('Record that this money reached the bank?')) return;
+    // Read before the await: by the time the custody row is written this
+    // drawer may be showing another receipt, or none.
+    const depositedOn = el('ho-at').value || new Date().toISOString().slice(0,10);
     if (await log('banked', 'Bank')) {
       await getSb().schema('eurokids').from('receipt_offline')
-        .update({ deposited_on: el('ho-at').value || new Date().toISOString().slice(0,10) }).eq('id', id);
+        .update({ deposited_on: depositedOn }).eq('id', id);
       closeDrawer(true); tabLiability();
     }
   };
@@ -4691,6 +4698,10 @@ async function dcCustomerDrawer(editId){
       return el('cu-msg').innerHTML = `<div class="err">Put them in at least one book, or they will not appear in either list.</div>`;
     const b = el('cu-save'); b.disabled = true; b.textContent = 'Saving…';
     const email = (el('cu-email').value || '').trim().toLowerCase() || null;
+    // The child's fields, read now — after the server call the drawer may
+    // be showing a different customer.
+    const kidUinTxt = (el('cu-uin').value || '').trim().toLowerCase();
+    const kidClass = (el('cu-class').value || '').trim() || null;
 
     const r = await dcApi('/customer', {
       id: editId || undefined, display_name: name,
@@ -4709,9 +4720,8 @@ async function dcCustomerDrawer(editId){
     // The child still goes straight to the table: it is one row with no rules
     // attached, and routing it through a server call would buy nothing.
     const sb = getSb().schema('eurokids');
-    const k = byLabel[(el('cu-uin').value || '').trim().toLowerCase()];
-    const kidFields = { name: child, uin: k?.uin || null,
-      class_label: (el('cu-class').value || '').trim() || null };
+    const k = byLabel[kidUinTxt];
+    const kidFields = { name: child, uin: k?.uin || null, class_label: kidClass };
     if (kid) await sb.from('billing_child').update(kidFields).eq('id', kid.id);
     else await sb.from('billing_child').insert({ party_id: r.id, ...kidFields });
     closeDrawer(true);
@@ -6248,6 +6258,9 @@ function paintYearPicker(){
 }
 
 function openDrawer(title, subtitle){
+  // An enquiry sheet's auto-save listeners live on the drawer body, which
+  // every sheet reuses. Release them before anything else is drawn here.
+  if (typeof enqReleaseDrawer === 'function') enqReleaseDrawer();
   let bg = el('drawer-bg'), dr = el('drawer');
   if (!bg) {
     document.body.insertAdjacentHTML('beforeend',
@@ -6634,6 +6647,11 @@ async function openPlan(uin){
     q(s.schema('eurokids').from('email_message').select('sent_at,subject,to_addrs,status').eq('uin', uin).order('sent_at', { ascending: false }).limit(20)),
     q(s.schema('eurokids').from('v_concession').select('*').eq('uin', uin).maybeSingle()),
   ]);
+  // Somebody stepped to the next child while these were loading. Painting
+  // this child's plan now would put it — and a Save button that writes it —
+  // under the other child's name. The same fault, in the enquiry sheet,
+  // wrote one family over four others on 28 Nov.
+  if (_planUin !== uin) return;
   const lost = [kidRes, planRes, itemRes, ledgerRes].find(r => r && r.error);
   if (lost) {
     body.innerHTML = `<div class="empty" style="padding:40px 12px"><div class="ic">⚠︎</div>
@@ -6876,10 +6894,17 @@ async function openPlan(uin){
     drawItems(); autoLast();
   };
 
+  // Everything this save writes is read from the form up front, and written
+  // against this sheet's own child — never the global, which moves the moment
+  // somebody steps to the next child, and never the form after an await,
+  // which by then may be showing somebody else.
   const savePlan = async () => {
+    if (_planUin !== uin) return false;
     const total = Number(el('pf-total').value)||0, disc = Number(el('pf-disc').value)||0;
     const final = Math.max(0, total - disc);
     const why = el('pf-why') ? el('pf-why').value.trim() : '';
+    const noteV = el('pf-note').value || null;
+    const em1 = el('pf-em1').value.trim() || null, em2 = el('pf-em2').value.trim() || null;
     if (disc > 0 && !why) { el('pf-msg').innerHTML = '<div class="err">Say what the concession is for — it appears on the parent’s statement.</div>'; return false; }
     const clean = rows.filter(r => Number(r.amount) > 0 && r.due_date);
     if (!clean.length) { el('pf-msg').innerHTML = '<div class="err">Add at least one instalment with an amount and a date.</div>'; return false; }
@@ -6888,14 +6913,14 @@ async function openPlan(uin){
 
     const s = getSb();
     const p = await s.schema('eurokids').from('payment_plan').upsert({
-      uin: _planUin, total_fee: total, our_discount: disc, final_fee: final,
+      uin, total_fee: total, our_discount: disc, final_fee: final,
       discount_reason: disc > 0 ? why : null,
-      note: el('pf-note').value || null, updated_at: new Date().toISOString() }, { onConflict: 'uin' });
+      note: noteV, updated_at: new Date().toISOString() }, { onConflict: 'uin' });
     if (p.error) { el('pf-msg').innerHTML = `<div class="err">${esc(p.error.message)}</div>`; return false; }
 
-    await s.schema('eurokids').from('payment_plan_item').delete().eq('uin', _planUin);
+    await s.schema('eurokids').from('payment_plan_item').delete().eq('uin', uin);
     const ins = await s.schema('eurokids').from('payment_plan_item')
-      .insert(clean.map((r,i) => ({ uin: _planUin, seq: i+1, amount: Number(r.amount),
+      .insert(clean.map((r,i) => ({ uin, seq: i+1, amount: Number(r.amount),
         due_date: r.due_date, label: r.label || null })));
     if (ins.error) { el('pf-msg').innerHTML = `<div class="err">${esc(ins.error.message)}</div>`; return false; }
 
@@ -6912,8 +6937,8 @@ async function openPlan(uin){
       // every reminder kept quoting a discount they no longer had.
       const dres = disc > 0
         ? await s.schema('eurokids').from('child_discount')
-            .upsert({ uin: _planUin, amount_rupees: disc, reason: 'Payment plan' }, { onConflict: 'uin' })
-        : await s.schema('eurokids').from('child_discount').delete().eq('uin', _planUin);
+            .upsert({ uin, amount_rupees: disc, reason: 'Payment plan' }, { onConflict: 'uin' })
+        : await s.schema('eurokids').from('child_discount').delete().eq('uin', uin);
       if (dres.error) {
         el('pf-msg').innerHTML = `<div class="err">The plan saved, but the discount did not: ${esc(dres.error.message)}</div>`;
         return false;
@@ -6921,8 +6946,8 @@ async function openPlan(uin){
     }
 
     await s.schema('eurokids').from('child_contact').upsert({
-      uin: _planUin, parent_email1: el('pf-em1').value.trim() || null,
-      parent_email2: el('pf-em2').value.trim() || null, updated_at: new Date().toISOString() }, { onConflict: 'uin' });
+      uin, parent_email1: em1,
+      parent_email2: em2, updated_at: new Date().toISOString() }, { onConflict: 'uin' });
     invalidate();
     if (typeof markSaved === 'function') markSaved();   // this is now the baseline
     return true;
@@ -6933,7 +6958,7 @@ async function openPlan(uin){
     if (await savePlan()) {
       el('pf-msg').innerHTML = '<div class="ok">Plan saved.</div>';
       _afterDrawerClose = () => { if (tab === 'plans') tabPlans(); else if (tab === 'views') tabViews(); };
-      setTimeout(() => openPlan(_planUin), 500);       // refresh the statement in place
+      setTimeout(() => { if (_planUin === uin) openPlan(uin); }, 500);   // refresh the statement in place
     }
   };
 
@@ -6977,14 +7002,14 @@ async function openPlan(uin){
       if (!sess) throw new Error('Your session has expired — please sign in again.');
       const r = await fetch('/api/fees/welcome-email', { method:'POST',
         headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${sess.access_token}` },
-        body: JSON.stringify({ uin: _planUin, kind, ...(testTo ? { testTo } : {}) }) });
+        body: JSON.stringify({ uin, kind, ...(testTo ? { testTo } : {}) }) });
       const j = await r.json().catch(() => ({ error: `The server returned ${r.status}. The email may not have been sent — check Resend before trying again.` }));
       el('pf-msg').innerHTML = j.ok
         ? `<div class="ok">${testTo
             ? `Test sent to ${esc(testTo)}. For real it would go to ${esc((j.would_go_to||[]).join(', ') || 'nobody — no parent email on file')}.`
             : `Sent to ${esc((j.sent_to||[]).join(', '))} (cc ${esc(j.cc||'')}).`}</div>`
         : `<div class="err">${esc(j.error||'Could not send')}</div>`;
-      if (j.ok && !testTo && kind === 'welcome') openPlan(_planUin);   // refresh the "last sent" stamp
+      if (j.ok && !testTo && kind === 'welcome' && _planUin === uin) openPlan(uin);   // refresh the "last sent" stamp
     } catch(e) {
       el('pf-msg').innerHTML = `<div class="err">${esc(e.message)}</div>`;
     } finally {
@@ -7570,7 +7595,7 @@ async function tabFees(){
 
 boot();
 </script>
-<script src="/brand/enquiries.js?v=138"></script>
+<script src="/brand/enquiries.js?v=139"></script>
 <script>
   // Installable: registers the service worker that caches the app shell so the
   // hub opens instantly from a phone or desktop home screen.

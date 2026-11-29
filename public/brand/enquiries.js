@@ -1193,6 +1193,15 @@ async function renderDupeBanner(){
         another (trigger enquiry_refuse_copy), and keeps every earlier
         version of a row (enquiry_history).                                */
 let _enOpen = { id: null, ac: null };
+// Called by the hub's openDrawer for every sheet, so an enquiry's auto-save
+// listeners stop the moment anything else is drawn into the same element —
+// a Log-a-call sheet opened from the card, say — after flushing what the
+// enquiry still owed while its own form is still on screen.
+function enqReleaseDrawer(){
+  if (typeof _flushDrawer === 'function') { try { _flushDrawer(); } catch (_) {} }
+  if (_enOpen.ac) _enOpen.ac.abort();
+  _enOpen = { id: null, ac: null };
+}
 
 // Anything for Claude to read beyond the bare arrival?
 const hasStory = e => (e.note_count || 0) > 0 || (e.call_count || 0) > 0 || !!e.first_visit_at
@@ -1231,12 +1240,9 @@ async function openEnquiry(id, opts = {}){
   const s = getSb().schema('eurokids');
   // Whatever the sheet on screen still owes the database goes now, while
   // the form it would read is still that enquiry's form.
-  if (typeof _flushDrawer === 'function') { try { _flushDrawer(); } catch (_) {} }
-  _flushDrawer = null;
-  if (_enOpen.ac) _enOpen.ac.abort();
+  const body = openDrawer('Enquiry', '');     // releases whatever sheet was there
   const ac = new AbortController();
   _enOpen = { id, ac };
-  const body = openDrawer('Enquiry', '');
 
   // "Loading…" that never goes away tells nobody anything.
   //
@@ -1921,6 +1927,9 @@ function openNewEnquiry(preset = {}){
 
   el('nq-save').onclick = async ev => {
     const btn = ev.currentTarget, phone = el('nq-phone').value.trim();
+    // Read before the capture call: it can take a few seconds, and by the end
+    // the drawer may be showing another family.
+    const followOn = el('nq-follow').value, firstNote = el('nq-msg').value.trim();
     if (phone.replace(/\D/g, '').length < 10) { el('pf-msg').innerHTML = '<div class="err">A 10-digit mobile number is needed.</div>'; return; }
     btn.disabled = true; btn.textContent = 'Saving…';
     const j = await enqApi('/api/enquiry/capture', { action: 'capture', input: {
@@ -1930,8 +1939,8 @@ function openNewEnquiry(preset = {}){
       address: el('nq-addr').value, message: el('nq-msg').value, sendWelcome: el('nq-welcome').checked, actor: who(),
     } });
     if (!j.ok) { btn.disabled = false; btn.textContent = 'Save Enquiry'; el('pf-msg').innerHTML = `<div class="err">${esc(j.error)}</div>`; return; }
-    if (el('nq-follow').value) await getSb().schema('eurokids').from('enquiry').update({ follow_up_on: el('nq-follow').value }).eq('id', j.id);
-    if (el('nq-msg').value.trim()) await getSb().schema('eurokids').from('enquiry_note').insert({ enquiry_id: j.id, body: el('nq-msg').value.trim(), author: who(), created_by: session?.user?.id || null });
+    if (followOn) await getSb().schema('eurokids').from('enquiry').update({ follow_up_on: followOn }).eq('id', j.id);
+    if (firstNote) await getSb().schema('eurokids').from('enquiry_note').insert({ enquiry_id: j.id, body: firstNote, author: who(), created_by: session?.user?.id || null });
     enqRefresh(); _afterDrawerClose = () => renderApp(); openEnquiry(j.id);
   };
 }
