@@ -28,7 +28,7 @@ export const MODELS = {
   judge: process.env.ANTHROPIC_MODEL_JUDGE || "claude-sonnet-5-5",
 } as const;
 
-export type Feature = "enquiry_summary" | "duplicate_judge" | "morning_brief" | "followup_draft";
+export type Feature = "enquiry_summary" | "enquiry_insight" | "note_tidy" | "duplicate_judge" | "morning_brief" | "followup_draft";
 
 export type AskOptions = {
   feature: Feature;

@@ -368,6 +368,23 @@ async function renderBrief(){
 
 /* ── Enquiries: the editable table with stacking filters ─────── */
 // Every column can be filtered, the way Coda does it.
+/* ── Claude's reading of a family ───────────────────────────────────────
+   The chance a family joins, why, and what to do next. Written by the
+   server (lib/enquiry-insight.ts) and kept apart from the enquiry, so it
+   never counts as anyone having worked the card. */
+const AI_BAND = { hot: { l: 'Hot', c: '#E5484D' }, warm: { l: 'Warm', c: '#F2A33A' },
+                  cool: { l: 'Cool', c: '#3E8EDE' }, cold: { l: 'Cold', c: '#8E96A3' } };
+const TIER = { premium: 'Premium', upper_mid: 'Upper-mid', mid: 'Mid', budget: 'Budget' };
+const aiStale = r => r.ai_chance == null || !r.ai_basis_at || (r.activity_at && new Date(r.ai_basis_at) < new Date(r.activity_at));
+// A small dial for the list; the drawer draws its own, larger one.
+const aiPill = r => {
+  if (r.ai_chance == null) return '<span class="hint">—</span>';
+  const b = AI_BAND[r.ai_band] || AI_BAND.cool, C = 2 * Math.PI * 7;
+  return `<span class="ai-pill" style="--bc:${b.c}" title="${b.l} — ${r.ai_chance}% likely to join${aiStale(r) ? ' (read before the latest activity)' : ''}">
+    <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" class="t"/><circle cx="9" cy="9" r="7" class="f"
+      stroke-dasharray="${(r.ai_chance / 100 * C).toFixed(1)} ${C.toFixed(1)}"/></svg><b>${r.ai_chance}</b></span>`;
+};
+
 const EQ_FIELDS = [
   { k: 'child_name',    l: "Child's Name",   t: 'text' },
   { k: 'programs',      l: 'Program',        t: 'multi', opts: () => ENQ_PROGRAMS },
@@ -392,6 +409,10 @@ const EQ_FIELDS = [
   { k: 'updated_at',    l: 'Worked Last On', t: 'date' },
   { k: 'updated_by',    l: 'Edited Last By', t: 'text' },
   { k: 'latest_note',   l: 'Latest note',    t: 'text' },
+  { k: 'ai_chance',     l: 'Chance of joining', t: 'num' },
+  { k: 'ai_band',       l: 'Chance band',    t: 'enum', opts: () => ['hot', 'warm', 'cool', 'cold'], label: v => AI_BAND[v]?.l || v },
+  { k: 'society_name',  l: 'Society',        t: 'text' },
+  { k: 'society_tier',  l: 'Society tier',   t: 'enum', opts: () => Object.keys(TIER), label: v => TIER[v] || v },
 ];
 const EQ_OPS = {
   text:  [['contains', 'contains'], ['=', 'is equal to'], ['!=', 'is not equal to'], ['startswith', 'starts with'], ['empty', 'is blank'], ['notempty', 'is not blank']],
@@ -503,7 +524,7 @@ async function tabEnqList(){
       <div class="fdesc" id="eq-fdesc"></div>
       <div id="dupe-bar"></div>
       <div class="panel"><div class="tw"><table id="eq-table"><thead><tr>
-        <th scope="col">Child</th><th scope="col" class="eq-hv">Heat</th><th scope="col">Programme</th>
+        <th scope="col">Child</th><th scope="col" class="eq-hv">Heat</th><th scope="col" class="eq-ch" title="Claude's estimate that the family joins">Chance</th><th scope="col">Programme</th>
         <th scope="col">Status</th><th scope="col">Follow-up</th><th scope="col">Phone</th>
         <th scope="col">Latest note</th><th scope="col" class="eq-r">Last worked</th></tr></thead>
         <tbody id="eq-rows"></tbody></table></div></div>`;
@@ -598,6 +619,7 @@ function eqRun(){
     return `<tr data-id="${r.id}" class="${k}">
       <td class="eq-open" style="cursor:pointer"><strong>${esc(enqName(r))}</strong>${r.on_roster ? ' <span class="chip c-good">on roll</span>' : ''}${r.needs_check ? ' <span class="eq-flag" title="The family corrected something we had down differently">CHECK</span>' : ''}<div class="hint">${esc(r.academic_year)} &middot; ${whenAgo(r.created_at)}</div></td>
       <td class="eq-hv">${heat}</td>
+      <td class="eq-ch eq-open" style="cursor:pointer">${aiPill(r)}</td>
       <td class="hint">${esc((r.programs || []).join(', ') || '—')}</td>
       <td class="eq-st ${k}">${sel('status', r.status, ENQ_STATUSES.map(x => x[0]), v => ENQ_STATUS[v]?.l || v)}</td>
       <td class="eq-fu${r.follow_up_due ? ' is-due' : ''}"><input type="date" class="in eq-edit${r.follow_up_on ? '' : ' is-empty'}" data-f="follow_up_on" value="${r.follow_up_on || ''}">${due}</td>
@@ -607,7 +629,7 @@ function eqRun(){
         <span class="eq-trail-when">${whenAgo(r.updated_at)}</span>
         <div class="hint">${esc(r.updated_by || '')}</div></td>
     </tr>`;
-  }).join('') || `<tr><td colspan="8"><div class="empty"><div class="ic">📭</div><h3>Nothing matches</h3><div>Change the filter, or reset it to this academic year.</div></div></td></tr>`;
+  }).join('') || `<tr><td colspan="9"><div class="empty"><div class="ic">📭</div><h3>Nothing matches</h3><div>Change the filter, or reset it to this academic year.</div></div></td></tr>`;
 
   el('eq-rows').querySelectorAll('.eq-open').forEach(td => td.onclick = () => openEnquiry(Number(td.closest('tr').dataset.id)));
 
@@ -865,6 +887,9 @@ window.addEventListener('message',function(e){if(e.data&&e.data.ekEnquireHeight)
       <div class="row"><div class="l">WhatsApp<span class="sub">${j.whatsapp_configured ? `Template “${esc(j.whatsapp_template)}” sends itself.` : 'Not connected — every enquiry has a one-tap WhatsApp button instead.'}</span></div><div class="v">${j.whatsapp_configured ? ok(true) : '<span class="chip c-mute">manual</span>'}</div></div>
     </div></div>
 
+    <div class="grp"><h3>Societies</h3><div class="box" id="soc-box"><div class="rowx hint">Loading…</div></div>
+      <div class="foot">Your own read of each society, which Claude weighs as one small signal when it rates a family — never on its own, and never shown to a parent. A family is matched to a society by its name appearing in their address; add other spellings so “Majestique Euriska” and “majestiqueeuriska” both land in the same place.</div></div>
+
     <div class="grp"><h3>Who gets told</h3><div class="box" id="nt-box"><div class="rowx hint">Loading the people…</div></div>
       <div class="foot">Everyone with hub access, from Users &amp; Access — plus any address you add below, which receives the email without being able to sign in. The email names the family and opens their card directly, and nobody is emailed a source they have not ticked.</div></div>
 
@@ -880,7 +905,83 @@ window.addEventListener('message',function(e){if(e.data&&e.data.ekEnquireHeight)
       <div class="foot">Notes from Neeta, Diya and Sunita come across as timeline notes under their own names.</div></div>
   </div>`;
   renderNotify();
+  renderSocieties();
   wireCodaImport();
+}
+
+/* ── Societies ─────────────────────────────────────────────────────────
+   The tier is the school's knowledge, typed by a person. Nothing guesses
+   one. Below the list, the addresses families have given that match no
+   society yet, most frequent first, each one click from being added. */
+async function renderSocieties(){
+  const box = el('soc-box'); if (!box) return;
+  const s = getSb().schema('eurokids');
+  const [{ data: socs, error }, { data: rows }] = await Promise.all([
+    s.from('society').select('*').order('name'),
+    s.from('v_enquiry').select('address, society_id').not('address', 'is', null).limit(5000),
+  ]);
+  if (error) return box.innerHTML = `<div class="rowx err">${esc(error.message)}</div>`;
+  const used = {}; (rows || []).forEach(r => { if (r.society_id) used[r.society_id] = (used[r.society_id] || 0) + 1; });
+  // Unmatched addresses, folded on a crude key so "Undri" and "undri, pune" count once.
+  const fold = {}; (rows || []).filter(r => !r.society_id && (r.address || '').trim()).forEach(r => {
+    const k = r.address.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\b(pune|maharashtra|india|flat|wing|road|rd|near|opp|behind)\b/g, ' ')
+      .replace(/\b\d+\b/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!k || k.length < 4) return;
+    (fold[k] = fold[k] || { n: 0, raw: r.address.trim() }).n++;
+  });
+  const loose = Object.entries(fold).sort((a, b) => b[1].n - a[1].n).slice(0, 15);
+  const tiers = [['', '—'], ['budget', 'Budget'], ['mid', 'Mid'], ['upper_mid', 'Upper-mid'], ['premium', 'Premium']];
+
+  box.innerHTML = `
+    <div class="soc-list">${(socs || []).map(x => `
+      <div class="soc-row" data-id="${x.id}">
+        <div class="soc-n"><strong>${esc(x.name)}</strong>
+          <span class="hint">${used[x.id] || 0} ${used[x.id] === 1 ? 'family' : 'families'}${x.aliases?.length ? ' · also ' + esc(x.aliases.join(', ')) : ''}</span></div>
+        <div class="seg soc-tier">${tiers.map(([v, l]) => `<button data-v="${v}" class="${(x.tier || '') === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <button class="lnk soc-more" title="Other spellings, or remove">⋯</button>
+      </div>`).join('') || '<div class="rowx hint">No societies yet.</div>'}</div>
+    <div class="soc-add"><input class="in" id="soc-new" placeholder="Add a society — e.g. Nyati Elysia">
+      <button class="btn sm" id="soc-addbtn">Add</button></div>
+    ${loose.length ? `<div class="soc-loose"><div class="cap">Addresses that match no society yet</div>
+      ${loose.map(([k, v]) => `<button class="chip soc-cand" data-name="${esc(v.raw)}">${esc(v.raw)} <b>${v.n}</b></button>`).join('')}</div>` : ''}`;
+
+  const save = async (id, patch) => {
+    const { error } = await s.from('society').update({ ...patch, updated_at: new Date().toISOString(), updated_by: who() }).eq('id', id);
+    if (error) alert(error.message);
+    invalidate('enq:rows'); return !error;
+  };
+  box.querySelectorAll('.soc-row').forEach(row => {
+    const id = Number(row.dataset.id);
+    row.querySelectorAll('.soc-tier button').forEach(b => b.onclick = async () => {
+      row.querySelectorAll('.soc-tier button').forEach(x => x.classList.toggle('on', x === b));
+      await save(id, { tier: b.dataset.v || null });
+    });
+    row.querySelector('.soc-more').onclick = async () => {
+      const x = (socs || []).find(z => z.id === id);
+      const v = prompt(`Other spellings for ${x.name}, separated by commas.\nLeave empty and press OK to keep none. Type DELETE to remove this society.`, (x.aliases || []).join(', '));
+      if (v === null) return;
+      if (v.trim() === 'DELETE') {
+        if (!confirm(`Remove ${x.name}? Families there will simply show no society.`)) return;
+        const { error } = await s.from('society').delete().eq('id', id);
+        if (error) return alert(error.message);
+      } else {
+        await save(id, { aliases: v.split(',').map(t => t.trim()).filter(Boolean) });
+      }
+      invalidate('enq:rows'); renderSocieties();
+    };
+  });
+  const add = async name => {
+    name = (name || '').trim(); if (!name) return;
+    const { error } = await s.from('society').insert({ name, updated_by: who() });
+    if (error) return alert(error.code === '23505' ? `${name} is already on the list.` : error.message);
+    invalidate('enq:rows'); renderSocieties();
+  };
+  el('soc-addbtn').onclick = () => add(el('soc-new').value);
+  el('soc-new').onkeydown = ev => { if (ev.key === 'Enter') add(el('soc-new').value); };
+  box.querySelectorAll('.soc-cand').forEach(b => b.onclick = () => {
+    const name = prompt('The society’s name as it should appear — trim the flat number and road:', b.dataset.name);
+    if (name) add(name);
+  });
 }
 
 /* ── the Coda import ───────────────────────────────────────────────
@@ -1093,6 +1194,39 @@ async function renderDupeBanner(){
         version of a row (enquiry_history).                                */
 let _enOpen = { id: null, ac: null };
 
+// Anything for Claude to read beyond the bare arrival?
+const hasStory = e => (e.note_count || 0) > 0 || (e.call_count || 0) > 0 || !!e.first_visit_at
+  || (e.stages || []).length > 1 || ['won', 'lost', 'form_taken', 'almost_lost'].includes(e.status);
+
+function aiCard(e, state, err){
+  const C = 2 * Math.PI * 26;
+  if (state === 'reading' && e.ai_chance == null) return `<div class="ai-card is-reading">
+      <div class="ai-dial"><svg viewBox="0 0 60 60"><circle cx="30" cy="30" r="26" class="t"/><circle cx="30" cy="30" r="26" class="f spin"
+        stroke-dasharray="${(C * .25).toFixed(1)} ${C.toFixed(1)}"/></svg><b>…</b></div>
+      <div class="ai-main"><div class="ai-top"><span class="ai-band">Reading</span><span class="ai-when">Claude is going through their notes</span></div>
+        <div class="ai-sk"></div><div class="ai-sk s2"></div><div class="ai-sk s3"></div></div></div>`;
+  if (e.ai_chance == null && !e.ai_summary) return hasStory(e)
+    ? `<div class="ai-card is-empty"><div class="ai-main"><span class="hint">${state === 'error' ? esc(err || 'Claude could not read this family just now.') : 'Not read yet.'}</span>
+         <button class="ai-re" id="en-aire">Read it now</button></div></div>`
+    : `<div class="ai-card is-empty"><div class="ai-main"><span class="hint">Claude reads a family once there is something to go on — a note, a call or a visit.</span></div></div>`;
+  const b = AI_BAND[e.ai_band] || AI_BAND.cool;
+  const pct = e.ai_chance ?? 0;
+  const why = (e.ai_reasons || []).map(x => `<li class="${x.sign === '-' ? 'dn' : 'up'}"><i>${x.sign === '-' ? '−' : '+'}</i>${esc(x.text)}</li>`).join('');
+  return `<div class="ai-card${state === 'reading' ? ' is-refreshing' : ''}" style="--bc:${b.c}">
+    <div class="ai-dial" title="${pct}% likely to join">
+      <svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="26" class="t"/>
+        <circle cx="30" cy="30" r="26" class="f" style="--len:${(pct / 100 * C).toFixed(1)};--cir:${C.toFixed(1)}"/></svg>
+      <b>${e.ai_chance == null ? '—' : pct}<small>${e.ai_chance == null ? '' : '%'}</small></b></div>
+    <div class="ai-main">
+      <div class="ai-top">${e.ai_chance == null ? '' : `<span class="ai-band">${b.l}</span>`}
+        <span class="ai-when">${state === 'reading' ? 'Reading the latest…' : state === 'error' ? `<span class="err-t">${esc(err || 'Could not refresh')}</span>` : e.ai_at ? 'Read ' + whenAgo(e.ai_at) : ''}</span>
+        <button class="ai-re" id="en-aire" title="Ask Claude again" aria-label="Ask Claude again">↻</button></div>
+      ${e.ai_summary ? `<p class="ai-sum">${esc(e.ai_summary)}</p>` : ''}
+      ${why ? `<ul class="ai-why">${why}</ul>` : ''}
+      ${e.ai_next ? `<div class="ai-next"><span>Next</span>${esc(e.ai_next)}</div>` : ''}
+    </div></div>`;
+}
+
 async function openEnquiry(id, opts = {}){
   const s = getSb().schema('eurokids');
   // Whatever the sheet on screen still owes the database goes now, while
@@ -1232,6 +1366,7 @@ async function openEnquiry(id, opts = {}){
           ${(e.stages || []).slice(-1).map(x => `<span class="chip c-mute">${esc(x)}</span>`).join('')}
           ${(e.programs || []).map(x => `<span class="chip c-mute">${esc(x)}</span>`).join('')}
           ${e.on_roster ? '<span class="chip c-mute">on roll</span>' : ''}
+          ${e.society_name ? `<span class="chip soc soc-${esc(e.society_tier || 'none')}" title="From the address. Tag societies in Enquiries → Setup.">${esc(e.society_name)}${e.society_tier ? ' · ' + TIER[e.society_tier] : ''}</span>` : ''}
         </div>
         <div class="snap-next ${overdue ? 'due' : ''}">${next}</div>
         <div class="snap-meta">last worked ${whenAgo(e.updated_at)}${e.updated_by ? ' by ' + esc(e.updated_by) : ''}</div>
@@ -1270,10 +1405,7 @@ async function openEnquiry(id, opts = {}){
           </div>`;
         })()}
 
-        ${e.ai_summary
-          ? `<div class="snap-story" id="en-story"><span id="en-storytext">${esc(e.ai_summary)}</span>
-               <button class="lnk" id="en-restory" title="Write it again from the latest notes">Rewrite</button></div>`
-          : `<div class="snap-story" id="en-story"><button class="lnk" id="en-restory">Summarise this family in one line</button></div>`}
+        <div id="en-ai">${aiCard(e, aiStale(e) && hasStory(e) ? 'reading' : null)}</div>
 
         <div class="snap-bar">
           ${phone ? `<a class="pri" href="tel:${esc(phone)}">Call ${esc((e.father_name || e.mother_name || '').split(' ')[0] || 'them')}</a>` : ''}
@@ -1323,6 +1455,7 @@ async function openEnquiry(id, opts = {}){
       <div class="note-new">
         <textarea id="en-note" placeholder="What did they say? What did you promise?"></textarea>
         <div class="act"><span class="who" id="en-notewho"></span>
+          <button class="btn line sm" id="en-tidy" disabled title="Fix what dictation misheard, keep everything you said">Tidy</button>
           <button class="btn sm" id="en-addnote" disabled>Add note</button></div>
       </div>
       <div id="en-timeline" class="tl"></div>
@@ -1431,6 +1564,25 @@ async function openEnquiry(id, opts = {}){
   ta.oninput = () => {
     ta.style.height = 'auto'; ta.style.height = Math.min(220, Math.max(62, ta.scrollHeight)) + 'px';
     el('en-addnote').disabled = !ta.value.trim();
+    el('en-tidy').disabled = !ta.value.trim();
+  };
+  // Dictated with Wispr Flow, the Mac's dictation key or the tablet's mic,
+  // then tidied by Claude: misheard places fixed, the coordinator's Hindi
+  // written in English, nothing added and nothing lost. The result goes back
+  // into the box, not into the record — the person still presses Add note,
+  // and Undo puts their own words back.
+  el('en-tidy').onclick = async () => {
+    const before = ta.value, btn = el('en-tidy');
+    if (!before.trim()) return;
+    btn.disabled = true; btn.textContent = 'Tidying…'; ta.classList.add('is-tidying');
+    const j = await enqApi('/api/enquiry/tidy', { text: before });
+    ta.classList.remove('is-tidying'); btn.textContent = 'Tidy';
+    if (_enOpen.id !== id) return;
+    if (!j.ok) { btn.disabled = false; return alert(j.error || 'Could not tidy the note.'); }
+    ta.value = j.text; ta.oninput();
+    el('en-notewho').innerHTML = `Tidied by Claude — check it, then add. <a href="#" id="en-untidy">Undo</a>`;
+    el('en-untidy').onclick = ev => { ev.preventDefault(); ta.value = before; ta.oninput();
+      el('en-notewho').textContent = `Will be saved as ${who() || 'you'}`; };
   };
   // Cmd/Ctrl+Enter sends, because a textarea swallows Enter.
   ta.onkeydown = ev => { if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') el('en-addnote').click(); };
@@ -1641,24 +1793,31 @@ async function openEnquiry(id, opts = {}){
   el('en-save').onclick = () => flush();
   _flushDrawer = () => { if (_dirty || _busy) flush(); };
 
-  // The one-line story. Written on demand rather than on every save: it costs
-  // a model call, and most opens of a card change nothing worth re-reading.
-  // The button is rebound after each run rather than chained to the old one,
-  // which would have gone stale the moment the box was rewritten.
-  const bindStory = () => {
-    const btn = el('en-restory'); if (!btn) return;
-    btn.onclick = async () => {
-      const box = el('en-story');
-      box.innerHTML = '<span class="hint">Reading their history…</span>';
-      const j = await enqApi('/api/enquiry/summary', { id });
-      box.innerHTML = j.ok
-        ? `<span id="en-storytext">${esc(j.summary)}</span> <button class="lnk" id="en-restory" title="Write it again from the latest notes">↻</button>`
-        : `<span class="err">${esc(j.error)}</span> <button class="lnk" id="en-restory">Try again</button>`;
-      bindStory();
-      if (j.ok) enqRefresh();
-    };
+  // Claude reads the family by itself whenever the record has moved since
+  // its last reading. Nothing to press. The refresh mark asks again anyway.
+  const readAi = async (force = false) => {
+    const box = el('en-ai'); if (!box) return;
+    box.innerHTML = aiCard(e, 'reading');
+    const j = await enqApi('/api/enquiry/summary', { id, force });
+    if (_enOpen.id !== id || !el('en-ai')) return;          // they have moved on to another family
+    if (j.ok && j.insight) {
+      const i = j.insight;
+      Object.assign(e, { ai_summary: i.summary, ai_chance: i.chance, ai_band: i.band, ai_reasons: i.reasons,
+                         ai_next: i.next_step, ai_at: i.at, ai_basis_at: i.basis_at });
+      const lrow = (typeof _eq !== 'undefined' && _eq.rows) ? _eq.rows.find(z => z.id === id) : null;
+      if (lrow) {
+        Object.assign(lrow, { ai_summary: i.summary, ai_chance: i.chance, ai_band: i.band, ai_basis_at: i.basis_at });
+        const cell = document.querySelector(`#eq-rows tr[data-id="${id}"] td.eq-ch`);
+        if (cell) cell.innerHTML = aiPill(lrow);
+      }
+      box.innerHTML = aiCard(e);
+    } else {
+      box.innerHTML = aiCard(e, 'error', j.error);
+    }
+    const again = el('en-aire'); if (again) again.onclick = () => readAi(true);
   };
-  bindStory();
+  { const again = el('en-aire'); if (again) again.onclick = () => readAi(true); }
+  if (aiStale(e) && hasStory(e)) readAi(false);
 
   // The two commonest acts, lifted out of the Actions menu onto the card.
   const qaLog = el('qa-logcall');
