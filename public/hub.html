@@ -14,8 +14,8 @@
 <link rel="icon" href="/brand/icons/icon.svg" type="image/svg+xml">
 <title>Eurokids JMD — Hub</title>
 <link rel="preconnect" href="https://saqefzgnvznuurupqpsw.supabase.co" crossorigin>
-<link rel="stylesheet" href="/brand/hub.css?v=139">
-<link rel="prefetch" href="/brand/enquiries.js?v=139" as="script">
+<link rel="stylesheet" href="/brand/hub.css?v=140">
+<link rel="prefetch" href="/brand/enquiries.js?v=140" as="script">
 </head>
 <body>
 <div id="stage"><div class="page"><div class="loading">Loading…</div></div></div>
@@ -4244,7 +4244,9 @@ const dcMonth = d => d ? new Date(String(d).slice(0,10) + 'T00:00:00Z')
 const dcParty = id => (_dc.parties || []).find(p => p.id === id);
 const dcChild = id => (_dc.children || []).find(c => c.id === id);
 const dcLines = id => (_dc.lines || []).filter(l => l.invoice_id === id).sort((a,b)=>a.position-b.position);
-const dcKidsOf = pid => (_dc.children || []).filter(c => c.party_id === pid);
+// Removed children stay in the table, because their old invoices still name
+// them; they just stop being offered for new ones.
+const dcKidsOf = pid => (_dc.children || []).filter(c => c.party_id === pid && c.is_active !== false);
 const dcOf = kind => (_dc.invoices || []).filter(i => i.kind === kind);
 
 async function dcLoad(){
@@ -4616,7 +4618,10 @@ async function dcOpenCustomer(id){
 
 async function dcCustomerDrawer(editId){
   const p = editId ? dcParty(editId) : null;
-  const kid = p ? dcKidsOf(p.id)[0] : null;
+  // Twins, or a brother and sister: one parent, one record, a child each.
+  // Every invoice and receipt is still for one child, so the employer gets a
+  // separate document per child with that child's name on it.
+  const kids0 = p ? dcKidsOf(p.id) : [];
   const billing = dcBook() === 'billing';
   // A new customer joins the book you are standing in. An existing one keeps
   // whatever books they are already in, so opening a shared family from the
@@ -4657,13 +4662,10 @@ async function dcCustomerDrawer(editId){
         <input type="checkbox" class="sw" id="cu-bk-reimb" ${inReimb ? 'checked' : ''}></label>
     </div><div class="foot">A family can be in both. One record either way, so their email address is only ever right or wrong in one place.</div></div>
 
-    <div class="grp"><h3>The child</h3><div class="box">
-      <div class="row"><div class="l">Child's name</div><input class="in wide" id="cu-child" value="${esc(kid?.name || '')}"></div>
-      <div class="row"><div class="l">Also on our roll?<span class="sub">Leave blank for a day-care-only child</span></div>
-        <input class="in wide" id="cu-uin" list="cu-kids" placeholder="start typing their name" autocomplete="off">
-        <datalist id="cu-kids"></datalist></div>
-      <div class="row"><div class="l">Class / group</div><input class="in wide" id="cu-class" value="${esc(kid?.class_label || '')}" placeholder="e.g. Nursery · Day care"></div>
-    </div>${p ? '<div class="foot">Editing the child here changes the first child on this record.</div>' : ''}</div>
+    <div class="grp"><h3>Children</h3><div id="cu-kidlist"></div>
+      <datalist id="cu-kids"></datalist>
+      <div class="foot"><a href="#" id="cu-addkid">+ Add another child</a> &mdash; for twins or siblings.
+        Each child gets their own invoices and receipts, with their own name on them.</div></div>
     <div id="cu-msg"></div>`;
   // Remove sits apart from Cancel and Save, on the left, because it is not
   // one of the two ways out of a form — it is a third thing that happens to
@@ -4676,32 +4678,71 @@ async function dcCustomerDrawer(editId){
   if (el('cu-del')) el('cu-del').onclick = () => dcRemoveCustomer(editId, p.display_name, el('cu-del'));
 
   const roster = await schedule().catch(() => []);
-  const byLabel = {};
+  const byLabel = {}, labelOf = {};
   el('cu-kids').innerHTML = roster.map(k => {
     const label = `${k.student_name} — ${k.program_name || 'class ?'}`;
-    byLabel[label.toLowerCase()] = k;
+    byLabel[label.toLowerCase()] = k; labelOf[k.uin] = label;
     return `<option value="${esc(label)}">`;
   }).join('');
-  el('cu-uin').oninput = () => {
-    const k = byLabel[(el('cu-uin').value || '').trim().toLowerCase()];
-    if (!k) return;
-    if (!el('cu-child').value.trim()) el('cu-child').value = k.student_name;
-    if (!el('cu-class').value.trim()) el('cu-class').value = `${k.program_name || ''} · Day care`.trim();
-  };
+
+  // One box per child. An existing child carries its id; a removed one is
+  // remembered so it can be switched off rather than deleted.
+  const kidBox = (c = {}) => `<div class="box cu-kid" data-id="${c.id || ''}" style="margin-bottom:8px">
+      <div class="row"><div class="l">Child's name</div><input class="in wide cu-kname" value="${esc(c.name || '')}"></div>
+      <div class="row"><div class="l">Also on our roll?<span class="sub">Leave blank for a day-care-only child</span></div>
+        <input class="in wide cu-kuin" list="cu-kids" placeholder="start typing their name" autocomplete="off"
+               value="${esc(c.uin ? (labelOf[c.uin] || c.uin) : '')}" data-uin="${esc(c.uin || '')}"></div>
+      <div class="row"><div class="l">Class / group</div><input class="in wide cu-kclass" value="${esc(c.class_label || '')}" placeholder="e.g. Nursery · Day care"></div>
+      <div class="rowx" style="text-align:right"><a href="#" class="cu-kdel hint">Remove this child</a></div>
+    </div>`;
+  const list = el('cu-kidlist');
+  const removed = [];
+  const wire = () => list.querySelectorAll('.cu-kid').forEach(box => {
+    const u = box.querySelector('.cu-kuin');
+    u.oninput = () => {
+      const k = byLabel[(u.value || '').trim().toLowerCase()];
+      if (!k) return;
+      const nm = box.querySelector('.cu-kname'), cl = box.querySelector('.cu-kclass');
+      if (!nm.value.trim()) nm.value = k.student_name;
+      if (!cl.value.trim()) cl.value = `${k.program_name || ''} · Day care`.trim();
+    };
+    box.querySelector('.cu-kdel').onclick = ev => {
+      ev.preventDefault();
+      if (list.querySelectorAll('.cu-kid').length === 1) return alert('A customer needs at least one child.');
+      if (box.dataset.id) {
+        if (!confirm('Remove this child from the customer? Their past invoices keep their name; no new ones can be raised for them.')) return;
+        removed.push(Number(box.dataset.id));
+      }
+      box.remove();
+    };
+  });
+  list.innerHTML = (kids0.length ? kids0 : [{}]).map(kidBox).join('');
+  wire();
+  el('cu-addkid').onclick = ev => { ev.preventDefault(); list.insertAdjacentHTML('beforeend', kidBox()); wire();
+    list.querySelector('.cu-kid:last-child .cu-kname').focus(); };
 
   el('cu-save').onclick = async () => {
     const name = (el('cu-name').value || '').trim();
-    const child = (el('cu-child').value || '').trim();
+    // Every child box, read now — after the server call the drawer may be
+    // showing a different customer. A roll link that was not touched keeps
+    // the UIN it had: this used to clear it on every save, because the box
+    // opened empty and an empty box meant "not on the roll".
+    const kidsIn = [...list.querySelectorAll('.cu-kid')].map(box => {
+      const u = box.querySelector('.cu-kuin'), txt = (u.value || '').trim();
+      const k = byLabel[txt.toLowerCase()];
+      return { id: box.dataset.id ? Number(box.dataset.id) : null,
+        name: (box.querySelector('.cu-kname').value || '').trim(),
+        uin: k ? k.uin : (txt && txt === (labelOf[u.dataset.uin] || u.dataset.uin) ? (u.dataset.uin || null) : null),
+        class_label: (box.querySelector('.cu-kclass').value || '').trim() || null };
+    });
     if (!name) return el('cu-msg').innerHTML = `<div class="err">Who is the document addressed to?</div>`;
-    if (!child) return el('cu-msg').innerHTML = `<div class="err">What is the child's name?</div>`;
+    if (!kidsIn.length || kidsIn.some(k => !k.name)) return el('cu-msg').innerHTML = `<div class="err">Every child needs a name.</div>`;
+    const dupe = kidsIn.map(k => k.name.toLowerCase()).find((n, i, a) => a.indexOf(n) !== i);
+    if (dupe) return el('cu-msg').innerHTML = `<div class="err">Two children are both called ${esc(dupe)}. Use their full names so the receipts can be told apart.</div>`;
     if (!el('cu-bk-bill').checked && !el('cu-bk-reimb').checked)
       return el('cu-msg').innerHTML = `<div class="err">Put them in at least one book, or they will not appear in either list.</div>`;
     const b = el('cu-save'); b.disabled = true; b.textContent = 'Saving…';
     const email = (el('cu-email').value || '').trim().toLowerCase() || null;
-    // The child's fields, read now — after the server call the drawer may
-    // be showing a different customer.
-    const kidUinTxt = (el('cu-uin').value || '').trim().toLowerCase();
-    const kidClass = (el('cu-class').value || '').trim() || null;
 
     const r = await dcApi('/customer', {
       id: editId || undefined, display_name: name,
@@ -4720,10 +4761,19 @@ async function dcCustomerDrawer(editId){
     // The child still goes straight to the table: it is one row with no rules
     // attached, and routing it through a server call would buy nothing.
     const sb = getSb().schema('eurokids');
-    const k = byLabel[kidUinTxt];
-    const kidFields = { name: child, uin: k?.uin || null, class_label: kidClass };
-    if (kid) await sb.from('billing_child').update(kidFields).eq('id', kid.id);
-    else await sb.from('billing_child').insert({ party_id: r.id, ...kidFields });
+    const errs = [];
+    for (const k of kidsIn) {
+      const f = { name: k.name, uin: k.uin, class_label: k.class_label, is_active: true };
+      const res = k.id ? await sb.from('billing_child').update(f).eq('id', k.id).eq('party_id', r.id)
+                       : await sb.from('billing_child').insert({ party_id: r.id, ...f });
+      if (res.error) errs.push(`${k.name}: ${res.error.message}`);
+    }
+    for (const id of removed) {
+      const res = await sb.from('billing_child').update({ is_active: false }).eq('id', id).eq('party_id', r.id);
+      if (res.error) errs.push(res.error.message);
+    }
+    if (errs.length) { b.disabled = false; b.textContent = 'Save';
+      return el('cu-msg').innerHTML = `<div class="err">The customer saved, but not every child did: ${esc(errs.join('; '))}</div>`; }
     closeDrawer(true);
     dcRefresh();
   };
@@ -4809,7 +4859,8 @@ async function dcRecurringDrawer(editId){
       <div class="row"><div class="l">Child</div>
         <select class="in wide" id="rc-child">${kids.filter(c => {
           const p = dcParty(c.party_id);
-          return p && (billing ? p.in_billing : p.in_reimbursement);
+          if (ex?.child_id === c.id) return true;
+          return p && c.is_active !== false && (billing ? p.in_billing : p.in_reimbursement);
         }).map(c => {
           const p = dcParty(c.party_id);
           return `<option value="${c.id}" ${ex?.child_id === c.id ? 'selected' : ''}>${esc(c.name)}${p ? ' — ' + esc(p.display_name) : ''}</option>`;
@@ -5295,6 +5346,7 @@ function dcInvoiceDrawer(editId, kind, partyId){
           const p = dcParty(c.party_id);
           if (!p) return false;
           if (existing?.child_id === c.id) return true;
+          if (c.is_active === false) return false;
           return wantKind === 'billing' ? p.in_billing : p.in_reimbursement;
         }).map(c => {
           const p = dcParty(c.party_id);
@@ -7595,7 +7647,7 @@ async function tabFees(){
 
 boot();
 </script>
-<script src="/brand/enquiries.js?v=139"></script>
+<script src="/brand/enquiries.js?v=140"></script>
 <script>
   // Installable: registers the service worker that caches the app shell so the
   // hub opens instantly from a phone or desktop home screen.
