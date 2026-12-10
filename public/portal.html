@@ -929,7 +929,7 @@ async function initApp(){
   try {
     // The inbox does not depend on portal state, so waiting for one before
     // starting the other just added a round trip to every cold start.
-    await Promise.all([loadState(), loadInbox()]);
+    await Promise.all([loadState(), loadInbox(), loadHrNotes()]);
     runMigrations();
     refreshStaleMonths();
     renderAll();
@@ -1922,8 +1922,10 @@ function renderInbox(){
         ? `<div class="flex gap-2 mt-3">
              <button onclick="approveRequest('${r.id}')" class="btn-primary text-xs">Approve</button>
              <button onclick="rejectRequest('${r.id}')" class="btn-secondary text-xs">Reject</button>
+             <button onclick="openHrNote('${r.employee_id}','${r.id}')" class="btn-secondary text-xs">📝 Note for HR manager</button>
            </div>`
-        : (r.reviewer_note ? `<div class="text-xs text-gray-500 mt-2 italic">Note: ${escapeHtml(r.reviewer_note)}</div>` : '');
+        : `${r.reviewer_note ? `<div class="text-xs text-gray-500 mt-2 italic">Note: ${escapeHtml(r.reviewer_note)}</div>` : ''}
+           <div class="mt-2"><button onclick="openHrNote('${r.employee_id}','${r.id}')" class="btn-link text-xs">📝 Note for HR manager</button></div>`;
       return `
         <div class="bg-white border border-gray-200 rounded-xl p-4">
           <div class="flex items-center justify-between mb-1">
@@ -1940,6 +1942,7 @@ function renderInbox(){
   };
 
   wrap.innerHTML = `
+    <div id="hrnotes-box" class="mb-6">${hrNotesHtml()}</div>
     <div class="mb-6">
       <h2 class="text-sm font-semibold uppercase tracking-wider text-gray-500 mb-3">Pending · ${pending.length}</h2>
       <div class="space-y-3">${section('Pending', pending, "No pending requests. You're caught up.")}</div>
@@ -1971,6 +1974,170 @@ async function tellTeacher(requestId, kind, updated){
     if (!j.ok) console.warn('[leave-decision] not sent:', j.error);
     return j;
   } catch (e) { console.warn('[leave-decision]', e); }
+}
+
+// ============================================================
+// Notes for the HR manager
+// ============================================================
+// A thought while doing something else — "talk to her, this came in eight
+// hours before" — typed here so it is not forgotten, and sent to the manager
+// in one email with everything else noted since the last one.
+let _hrNotes = [], _hrManager = '', _thanked = new Set();
+
+async function loadHrNotes(){
+  try {
+    const sb = getSb();
+    const [n, st, th] = await Promise.all([
+      sb.from('hr_note').select('*').is('sent_at', null).order('created_at', { ascending: true }),
+      sb.from('hr_settings').select('value').eq('key', 'manager_email').maybeSingle(),
+      sb.from('staff_recognition').select('employee_id, month'),
+    ]);
+    _hrNotes = n.data || [];
+    _hrManager = st.data?.value || '';
+    _thanked = new Set((th.data || []).map(r => r.employee_id + '|' + r.month));
+  } catch (e) { console.warn('[hr notes]', e.message); }
+  const box = document.getElementById('hrnotes-box'); if (box) box.innerHTML = hrNotesHtml();
+  const badge = document.getElementById('nav-notes'); if (badge) { badge.textContent = _hrNotes.length || ''; badge.classList.toggle('hidden', !_hrNotes.length); }
+}
+
+function hrNotesHtml(){
+  const rows = _hrNotes.map(n => `
+    <div class="flex gap-3 items-start py-2 border-b border-gray-100 last:border-0">
+      <div class="flex-1 min-w-0"><div class="text-sm"><b>${escapeHtml(n.employee_name || 'General')}</b> — ${escapeHtml(n.body)}</div>
+        <div class="text-[11px] text-gray-400">${new Date(n.created_at).toLocaleString('en-IN', { dateStyle:'medium', timeStyle:'short' })}${n.leave_request_id ? ' · about a leave request' : ''}</div></div>
+      <button onclick="deleteHrNote('${n.id}')" class="text-gray-300 hover:text-red-600 text-sm" title="Remove">✕</button>
+    </div>`).join('');
+  return `<div class="bg-white border border-gray-200 rounded-xl p-4">
+    <div class="flex items-center justify-between flex-wrap gap-2 mb-1">
+      <h2 class="text-sm font-semibold uppercase tracking-wider text-gray-500">Notes for the HR manager · ${_hrNotes.length}</h2>
+      <div class="flex gap-2 items-center flex-wrap">
+        <button onclick="openHrNote('')" class="btn-secondary text-xs">+ Note</button>
+        <button onclick="setHrManager()" class="btn-link text-xs">${_hrManager ? 'To: ' + escapeHtml(_hrManager) : 'Set the manager’s email'}</button>
+        <button onclick="sendHrNotes()" class="btn-primary text-xs" ${_hrNotes.length ? '' : 'disabled style="opacity:.4"'}>✉ Email these to the manager</button>
+      </div>
+    </div>
+    ${rows || '<div class="text-sm text-gray-400 py-2">Nothing waiting. Add one from any leave request or report with “Note for HR manager”.</div>'}
+  </div>`;
+}
+
+function openHrNote(empId, leaveId){
+  const emp = empId ? empById(empId) : null;
+  openModal(`Note for the HR manager${emp ? ' — ' + emp.display_name : ''}`, `
+    <p class="text-sm text-gray-600 mb-3">It waits here until you press <b>Email these to the manager</b>, then goes to her in one email with every other note.</p>
+    ${emp ? '' : `<div class="mb-2"><label class="text-xs font-medium text-gray-700 block mb-1">About</label>
+      <select id="hn-emp" class="input"><option value="">General — not about one person</option>${[...state.employees].filter(e=>e.is_active).sort((a,b)=>a.display_name.localeCompare(b.display_name)).map(e=>`<option value="${e.id}">${escapeHtml(e.display_name)}</option>`).join('')}</select></div>`}
+    <textarea id="hn-body" rows="4" class="input" placeholder="e.g. Applied 8 hours before — please speak to her about giving notice."></textarea>
+    <div class="flex gap-2 pt-3">
+      <button id="hn-save" class="btn-primary flex-1">Save note</button>
+      <button onclick="closeModal()" class="btn-secondary">Cancel</button>
+    </div>`);
+  setTimeout(() => document.getElementById('hn-body')?.focus(), 100);
+  document.getElementById('hn-save').onclick = async () => {
+    const body = (document.getElementById('hn-body').value || '').trim();
+    if (!body) return alert('Write the note first.');
+    const id = empId || document.getElementById('hn-emp')?.value || null;
+    const who = id ? empById(id) : null;
+    const b = document.getElementById('hn-save'); b.disabled = true; b.textContent = 'Saving…';
+    const { error } = await getSb().from('hr_note').insert({ employee_id: id, employee_name: who?.display_name || null,
+      body, leave_request_id: leaveId || null });
+    if (error) { b.disabled = false; b.textContent = 'Save note'; return alert('Could not save: ' + error.message); }
+    closeModal(); await loadHrNotes();
+  };
+}
+
+async function deleteHrNote(id){
+  if (!confirm('Remove this note?')) return;
+  const { error } = await getSb().from('hr_note').delete().eq('id', id);
+  if (error) return alert(error.message);
+  await loadHrNotes();
+}
+
+async function setHrManager(){
+  const v = prompt("The HR manager's email address — notes are sent here:", _hrManager || '');
+  if (v === null) return;
+  const e = v.trim();
+  if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return alert('That does not look like an email address.');
+  const { error } = await getSb().from('hr_settings').upsert({ key: 'manager_email', value: e, updated_at: new Date().toISOString() });
+  if (error) return alert(error.message);
+  await loadHrNotes();
+}
+
+async function staffApi(path, body){
+  const { data: { session } } = await getSb().auth.getSession();
+  if (!session) return { ok: false, error: 'Your session has expired — sign in again.' };
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` }, body: JSON.stringify(body || {}) });
+  return r.json().catch(() => ({ ok: false, error: 'The server returned ' + r.status }));
+}
+
+async function sendHrNotes(){
+  if (!_hrManager) return setHrManager();
+  const pv = await staffApi('/api/staff/hr-notes', { preview: true });
+  if (!pv.ok) return alert(pv.error || 'Could not build the email.');
+  openModal(`Email ${pv.count} note${pv.count===1?'':'s'} to ${escapeHtml(pv.to)}`, `
+    <div class="text-xs text-gray-500 mb-2">Subject: <b>${escapeHtml(pv.subject)}</b> · from hr@</div>
+    <iframe sandbox="" style="width:100%;height:55vh;border:1px solid #E5E7EB;border-radius:10px" srcdoc="${escapeHtml(pv.preview_html)}"></iframe>
+    <div class="flex gap-2 pt-3"><button id="hn-go" class="btn-primary flex-1">Send to the manager</button><button onclick="closeModal()" class="btn-secondary">Cancel</button></div>`);
+  document.getElementById('hn-go').onclick = async () => {
+    const b = document.getElementById('hn-go'); b.disabled = true; b.textContent = 'Sending…';
+    const r = await staffApi('/api/staff/hr-notes', {});
+    if (!r.ok) { b.disabled = false; b.textContent = 'Try again'; return alert(r.error || 'It did not go.'); }
+    closeModal(); await loadHrNotes(); alert(`Sent ${r.count} note${r.count===1?'':'s'} to ${r.sent_to}.`);
+  };
+}
+
+// ============================================================
+// Thank-you emails for a month with no cuts
+// ============================================================
+//   no cuts            → "A month with no cuts"
+//   no cuts, no lates  → "A perfect green month" — on time every day
+function thanksPayload(empId, month){
+  const s = state.attendanceMonths[month]?.summaries?.find(x => x.employee.id === empId);
+  if (!s) return null;
+  return { employee_id: empId, month, kind: s.lateStrikes === 0 ? 'green' : 'clean',
+           cut_days: s.totalCutDays, late_strikes: s.lateStrikes, full_days: s.fd };
+}
+
+async function openThanks(empId, month){
+  const base = thanksPayload(empId, month); if (!base) return;
+  const emp = empById(empId);
+  const done = _thanked.has(empId + '|' + month);
+  const paint = async (note) => {
+    const pv = await staffApi('/api/staff/recognition', { ...base, note, preview: true });
+    const fr = document.getElementById('th-frame');
+    if (!pv.ok) { document.getElementById('th-to').innerHTML = `<span style="color:#B91C1C">${escapeHtml(pv.error)}</span>`; return; }
+    if (fr) fr.srcdoc = pv.preview_html;
+    document.getElementById('th-to').innerHTML = pv.to ? `To <b>${escapeHtml(pv.to)}</b> · from hr@` : '<span style="color:#B91C1C">No email address on file for this person.</span>';
+  };
+  openModal(`${base.kind === 'green' ? '🟢 Green month' : '🎉 No cuts'} — ${emp?.display_name || ''}`, `
+    ${done ? '<div class="text-xs mb-2" style="color:#B45309">Already thanked for this month. Sending again sends this version.</div>' : ''}
+    <div class="text-xs text-gray-500 mb-2" id="th-to">Building the email…</div>
+    <label class="text-xs font-medium text-gray-700 block mb-1">A personal line (optional)</label>
+    <textarea id="th-note" rows="2" class="input" placeholder="e.g. The children's Diwali performance was wonderful — thank you."></textarea>
+    <iframe id="th-frame" sandbox="" style="width:100%;height:46vh;border:1px solid #E5E7EB;border-radius:10px;margin-top:8px"></iframe>
+    <div class="flex gap-2 pt-3"><button id="th-go" class="btn-primary flex-1">Send it</button><button onclick="closeModal()" class="btn-secondary">Cancel</button></div>`);
+  await paint('');
+  let t; document.getElementById('th-note').oninput = e => { clearTimeout(t); t = setTimeout(() => paint(e.target.value), 600); };
+  document.getElementById('th-go').onclick = async () => {
+    const b = document.getElementById('th-go'); b.disabled = true; b.textContent = 'Sending…';
+    const r = await staffApi('/api/staff/recognition', { ...base, note: document.getElementById('th-note').value, resend: done });
+    if (!r.ok) { b.disabled = false; b.textContent = 'Try again'; return alert(r.error || 'It did not go.'); }
+    _thanked.add(empId + '|' + month); closeModal(); renderAll();
+  };
+}
+
+async function thankAllClean(month){
+  const m = state.attendanceMonths[month]; if (!m) return;
+  const due = m.summaries.filter(s => s.employee.is_active && s.totalCutDays === 0 && !_thanked.has(s.employee.id + '|' + month));
+  if (!due.length) return alert('Everyone with a clean month has been thanked.');
+  const green = due.filter(s => s.lateStrikes === 0).length;
+  if (!confirm(`Send thank-you emails to ${due.length} ${due.length===1?'person':'people'}?\n\n${green} green month${green===1?'':'s'} (on time every day) and ${due.length-green} with no cuts.\n\nFrom hr@. Each person once per month.`)) return;
+  let ok = 0; const bad = [];
+  for (const s of due) {
+    const r = await staffApi('/api/staff/recognition', thanksPayload(s.employee.id, month));
+    if (r.ok) { ok++; _thanked.add(s.employee.id + '|' + month); } else bad.push(`${s.employee.display_name}: ${r.error}`);
+  }
+  renderAll();
+  alert(`Sent ${ok}.` + (bad.length ? `\n\nNot sent:\n${bad.join('\n')}` : ''));
 }
 
 async function approveRequest(id){
@@ -2779,6 +2946,8 @@ function renderReports(){
             <button onclick="downloadWhatsappCsv('${month}')" class="btn-secondary" style="background:#25D366;color:white">📱 WhatsApp CSV (for bulk sender)</button>
             <button onclick="bulkWhatsappAll('${month}')" class="btn-secondary" title="Opens wa.me tabs one by one — use only if you don't have a bulk sender">📱 Open WhatsApp drafts (legacy)</button>
             <button onclick="downloadAllReports('${month}')" class="btn-secondary">⬇ Download all reports (.txt)</button>
+            ${(() => { const n = sums.filter(s => s.totalCutDays === 0 && !_thanked.has(s.employee.id+'|'+month)).length;
+              return n ? `<button onclick="thankAllClean('${month}')" class="btn-secondary" style="background:#15803D;color:#fff">🎉 Thank everyone with no cuts (${n})</button>` : ''; })()}
           </div>
         </div>
         <div class="text-xs text-eurokids-blue bg-blue-50 border border-blue-200 rounded-lg p-2 mt-3">
@@ -2807,6 +2976,7 @@ function renderReports(){
             <div class="text-[10px] text-gray-400 uppercase font-semibold">Cuts</div>
             <div class="text-base font-bold ${s.totalCutDays>0?'text-red-600':'text-green-600'}">${s.totalCutDays}</div>
           </div>
+          ${s.totalCutDays === 0 ? `<button onclick="event.stopPropagation();openThanks('${s.employee.id}','${month}')" class="rounded-full px-2 py-1 text-[11px] font-semibold" style="background:${s.lateStrikes===0?'#DCFCE7;color:#166534':'#FEE2E2;color:#991B1B'}" title="Send a thank-you email">${_thanked.has(s.employee.id+'|'+month)?'✓ thanked':(s.lateStrikes===0?'🟢 green':'🎉 clean')}</button>` : ''}
           <div class="flex gap-1 pl-2 border-l border-gray-100">
             ${s.employee.phone ? `<button onclick="event.stopPropagation();whatsappReport('${s.employee.id}','${month}')" class="hover:bg-gray-100 rounded p-1.5 text-base" title="WhatsApp">📱</button>` : '<span class="text-base opacity-25 p-1.5" title="No phone on file">📱</span>'}
             ${s.employee.email ? `<button onclick="event.stopPropagation();emailReport('${s.employee.id}','${month}')" class="hover:bg-gray-100 rounded p-1.5 text-base" title="Email">✉</button>` : '<span class="text-base opacity-25 p-1.5" title="No email on file">✉</span>'}
@@ -2857,6 +3027,8 @@ function renderReports(){
         <button onclick="whatsappReport('${viewingEmployeeId}','${month}')" class="btn-secondary" style="background:#25D366;color:white">📱 WhatsApp</button>
         <button onclick="emailReport('${viewingEmployeeId}','${month}')" class="btn-primary">✉ Email report</button>
         <button onclick="copyReport('${viewingEmployeeId}','${month}')" class="btn-secondary">📋 Copy text</button>
+        ${summary.totalCutDays === 0 ? `<button onclick="openThanks('${viewingEmployeeId}','${month}')" class="btn-secondary" style="background:${summary.lateStrikes===0?'#15803D':'#FF2217'};color:#fff">${summary.lateStrikes===0?'🟢 Green month — send thanks':'🎉 No cuts — send thanks'}</button>` : ''}
+        <button onclick="openHrNote('${viewingEmployeeId}')" class="btn-secondary">📝 Note for HR manager</button>
       </div>
     </div>
 
@@ -2879,7 +3051,7 @@ function renderReports(){
       <div class="stat"><div class="label">CL · EL Taken</div><div class="value text-blue-700">${summary.clDays} · ${summary.elDays}</div></div>
       <div class="stat"><div class="label">LWP</div><div class="value text-red-700">${summary.lwpDays}</div></div>
       <div class="stat"><div class="label">Holidays</div><div class="value text-purple-700">${summary.holidays + summary.vacationDays}</div><div class="sub">incl. vacation</div></div>
-      <div class="stat"><div class="label">Total cuts</div><div class="value ${summary.totalCutDays>0?'text-red-700':'text-green-700'}">${summary.totalCutDays}</div><div class="sub">= ${inr(cutAmount)} → net ${inr(netPayable)}</div></div>
+      <div class="stat"><div class="label">Total cuts</div><div class="value ${summary.totalCutDays>0?'text-red-700':'text-green-700'}">${summary.totalCutDays}</div>${canSeePay() ? `<div class="sub">= ${inr(cutAmount)} → net ${inr(netPayable)}</div>` : `<div class="sub">day${summary.totalCutDays===1?'':'s'}</div>`}</div>
     </div>
 
     ${(() => {
@@ -3066,8 +3238,15 @@ function buildReportText(empId, month, opts={}){
   const m = state.attendanceMonths[month]; if (!m) return null;
   const s = m.summaries.find(x => x.employee.id === empId); if (!s) return null;
 
-  const cutAmount = Math.round(((salaryOf(emp.id) || 0)/26) * s.totalCutDays);
-  const netPayable = Math.round((salaryOf(emp.id) || 0) - cutAmount);
+  // No rupee figure goes into this text, for anyone.
+  //
+  // It is copied to the clipboard, pasted into WhatsApp, opened as a draft in
+  // whoever's mail client is signed in, and bulk-exported to a CSV for a
+  // sender service — every one of those is a place a salary should never be.
+  // It used to carry "Cut amount" and "Net payable", which is the salary to
+  // the rupee for anyone who can subtract; and for an HR login without pay
+  // access it said "Net payable: ₹ 0", which is worse. The report is about
+  // days; pay goes on the payslip.
   const monthLabel = new Date(month+'-01T00:00:00Z').toLocaleDateString('en-IN',{month:'long',year:'numeric',timeZone:'UTC'});
 
   // Comparison vs previous month (if available)
@@ -3108,7 +3287,7 @@ function buildReportText(empId, month, opts={}){
   // Body
   const greeting = `Dear ${emp.display_name},\n\nWe hope you're doing well. Here is your attendance and payroll summary for ${monthLabel}.`;
 
-  const summary = `\nAT A GLANCE\n  Full Days:        ${s.fd}\n  Late strikes:     ${s.lateStrikes}  (every 3rd strike counts as ½ day cut)\n  Casual Leave:     ${s.clDays} day(s)\n  Earned Leave:     ${s.elDays} day(s)\n  LWP:              ${s.lwpDays} day(s)\n  Holidays / Vac:   ${s.holidays + s.vacationDays} day(s)\n\n  TOTAL CUTS:       ${s.totalCutDays} day(s)\n  Cut amount:       ₹ ${cutAmount.toLocaleString('en-IN')}\n  Net payable:      ₹ ${netPayable.toLocaleString('en-IN')}\n`;
+  const summary = `\nAT A GLANCE\n  Full Days:        ${s.fd}\n  Late strikes:     ${s.lateStrikes}  (every 3rd strike counts as ½ day cut)\n  Casual Leave:     ${s.clDays} day(s)\n  Earned Leave:     ${s.elDays} day(s)\n  LWP:              ${s.lwpDays} day(s)\n  Holidays / Vac:   ${s.holidays + s.vacationDays} day(s)\n\n  TOTAL CUTS:       ${s.totalCutDays} day(s)\n`;
 
   const lateSection = lateLines ? `\nLATE DAYS\n${lateLines}\n` : '';
 
