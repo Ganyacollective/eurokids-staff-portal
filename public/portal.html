@@ -2047,6 +2047,42 @@ function openHrNote(empId, leaveId){
       body, leave_request_id: leaveId || null });
     if (error) { b.disabled = false; b.textContent = 'Save note'; return alert('Could not save: ' + error.message); }
     closeModal(); await loadHrNotes();
+    if (typeof viewingEmployeeId !== 'undefined' && viewingEmployeeId) paintNoteFab(viewingEmployeeId);
+  };
+}
+
+/* A person's own notes, on their page: a small floating button in the corner
+   with a count, which opens just their notes — sent and waiting — and lets
+   another be added. Not the whole list; that lives in the Inbox. */
+async function paintNoteFab(empId){
+  let fab = document.getElementById('note-fab');
+  const onReports = document.getElementById('panel-reports')?.classList.contains('active');
+  if (!empId || !onReports) { if (fab) fab.remove(); return; }
+  if (!fab) {
+    fab = document.createElement('button');
+    fab.id = 'note-fab';
+    fab.style.cssText = 'position:fixed;right:24px;bottom:24px;z-index:40;display:flex;align-items:center;gap:8px;padding:12px 16px;border-radius:999px;border:0;background:#1A202C;color:#fff;font-weight:600;font-size:14px;box-shadow:0 10px 30px -8px rgba(0,0,0,.45);cursor:pointer';
+    document.body.appendChild(fab);
+  }
+  fab.dataset.emp = empId;
+  fab.innerHTML = '📝 Notes <span style="background:#fff;color:#1A202C;border-radius:999px;padding:2px 8px;font-size:12px">…</span>';
+  const { data } = await getSb().from('hr_note').select('*').eq('employee_id', empId).order('created_at', { ascending: false }).limit(50);
+  if (fab.dataset.emp !== empId || !document.getElementById('note-fab')) return;   // they moved on
+  const notes = data || [];
+  const waiting = notes.filter(n => !n.sent_at).length;
+  fab.innerHTML = `📝 Notes <span style="background:${waiting ? '#F59E0B' : '#fff'};color:#1A202C;border-radius:999px;padding:2px 8px;font-size:12px">${notes.length}</span>`;
+  fab.title = waiting ? `${waiting} waiting to be emailed` : 'Notes about this person';
+  fab.onclick = () => {
+    const emp = empById(empId);
+    openModal(`Notes — ${emp?.display_name || ''}`, `
+      <div style="max-height:50vh;overflow:auto">${notes.length ? notes.map(n => `
+        <div class="py-2 border-b border-gray-100">
+          <div class="text-sm">${escapeHtml(n.body)}</div>
+          <div class="text-[11px] text-gray-400 mt-1">${new Date(n.created_at).toLocaleString('en-IN', { dateStyle:'medium', timeStyle:'short' })}
+            · ${n.sent_at ? 'emailed ' + new Date(n.sent_at).toLocaleDateString('en-IN', { day:'2-digit', month:'short' }) : '<b style="color:#B45309">waiting to be emailed</b>'}${n.leave_request_id ? ' · about a leave request' : ''}</div>
+        </div>`).join('') : '<div class="text-sm text-gray-400 py-4">No notes about this person yet.</div>'}</div>
+      <div class="flex gap-2 pt-3"><button id="nf-add" class="btn-primary flex-1">+ Add a note</button><button onclick="closeModal()" class="btn-secondary">Close</button></div>`);
+    document.getElementById('nf-add').onclick = () => openHrNote(empId);
   };
 }
 
@@ -2058,10 +2094,12 @@ async function deleteHrNote(id){
 }
 
 async function setHrManager(){
-  const v = prompt("The HR manager's email address — notes are sent here:", _hrManager || '');
+  const v = prompt("Who gets the notes email? One or more addresses, separated by commas:", _hrManager || '');
   if (v === null) return;
-  const e = v.trim();
-  if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return alert('That does not look like an email address.');
+  const parts = v.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+  const bad = parts.filter(x => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+  if (bad.length) return alert('Not an email address: ' + bad.join(', '));
+  const e = parts.join(', ');
   const { error } = await getSb().from('hr_settings').upsert({ key: 'manager_email', value: e, updated_at: new Date().toISOString() });
   if (error) return alert(error.message);
   await loadHrNotes();
@@ -2931,6 +2969,7 @@ function renderReports(){
   if (!m) { list.innerHTML = `<div class="bg-white border border-gray-200 rounded-2xl p-12 text-center text-gray-500">No data for ${month}. Import an attendance file from the Attendance Import page.</div>`; detail.classList.add('hidden'); return; }
 
   if (!viewingEmployeeId) {
+    paintNoteFab(null);
     detail.classList.add('hidden');
     list.classList.remove('hidden');
     let allSums = [...m.summaries].filter(s => s.employee.is_active).sort((a,b)=>a.employee.display_name.localeCompare(b.employee.display_name));
@@ -2996,6 +3035,7 @@ function renderReports(){
   // Detail view
   list.classList.add('hidden');
   detail.classList.remove('hidden');
+  paintNoteFab(viewingEmployeeId);
   const summary = m.summaries.find(s => s.employee.id === viewingEmployeeId);
   const emp = empById(viewingEmployeeId);
   if (!summary || !emp) { detail.innerHTML = `<div class="text-gray-500">No data.</div>`; return; }
@@ -4399,6 +4439,7 @@ function removeVacation(id){
 function goto(panel){
   document.querySelectorAll('.nav-link').forEach(a => a.classList.toggle('active', a.dataset.panel === panel));
   document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-'+panel));
+  if (panel !== 'reports') paintNoteFab(null);
   // Lazily rebuild the panel if data changed while it was hidden
   if (_dirtyPanels.has(panel)) renderPanel(panel);
   else if (panel === 'reports' && !viewingEmployeeId) renderReports();

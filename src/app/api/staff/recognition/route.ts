@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
   const bodyHtml = green ? `
       <p>Dear ${esc(first)},</p>
       <p style="font-size:17px;line-height:1.5"><strong>Every working day in ${esc(monthLabel)}, you were here on time.</strong>
-         No late marks, no cuts, nothing to forgive — a whole month in green.</p>
+         Not one late mark and not one cut. A whole month in green.</p>
       <p>That is rarer than it sounds. A child who walks in to find their teacher already there, ready and settled,
          starts the day differently, and so does everyone who works beside you. It does not go unnoticed.</p>
       ${noteHtml}
@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
   }
 
   const text = `Dear ${first},\n\n${green
-    ? `Every working day in ${monthLabel}, you were here on time. No late marks, no cuts — a whole month in green.`
+    ? `Every working day in ${monthLabel}, you were here on time. Not one late mark and not one cut. A whole month in green.`
     : `${monthLabel} closed with no cuts at all. Thank you for being someone the school can count on.`}${note ? `\n\n${note}` : ""}\n\nWith thanks,\nEuroKids JMD Enclave`;
   const r = await sendMail({ to: [to], subject, html, text, from: "hr" });
   if (!r.ok) return NextResponse.json({ ok: false, error: r.error || "The email did not go." }, { status: 502 });

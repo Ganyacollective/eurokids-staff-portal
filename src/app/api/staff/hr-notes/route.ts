@@ -17,10 +17,14 @@ export async function POST(req: NextRequest) {
   try { b = await req.json(); } catch { /* empty body is fine */ }
 
   const { data: setting } = await g.admin.from("hr_settings").select("value").eq("key", "manager_email").maybeSingle();
-  const to = String(setting?.value || "").trim();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
-    return NextResponse.json({ ok: false, error: "Set the HR manager's email address first." }, { status: 400 });
+  // One address or several, separated by commas — the manager, and anyone
+  // else who follows up (Sunita).
+  const list = String(setting?.value || "").split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+  const bad = list.filter(x => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+  if (!list.length || bad.length) {
+    return NextResponse.json({ ok: false, error: bad.length ? `Not an email address: ${bad.join(", ")}` : "Set who the notes go to first." }, { status: 400 });
   }
+  const to = list.join(", ");
 
   const { data: notes, error } = await g.admin.from("hr_note")
     .select("id, employee_id, employee_name, body, leave_request_id, created_at")
@@ -66,7 +70,7 @@ export async function POST(req: NextRequest) {
   if (b.preview === true) return NextResponse.json({ ok: true, preview_html: html, subject, to, count: notes.length });
 
   if (!mailReady()) return NextResponse.json({ ok: false, error: "Email is not configured." }, { status: 503 });
-  const r = await sendMail({ to: [to], subject, html, text, from: "hr" });
+  const r = await sendMail({ to: list, subject, html, text, from: "hr" });
   if (!r.ok) return NextResponse.json({ ok: false, error: r.error || "The email did not go." }, { status: 502 });
 
   await g.admin.from("hr_note").update({ sent_at: new Date().toISOString(), sent_to: to }).in("id", notes.map(n => n.id));
