@@ -156,7 +156,10 @@ export async function GET(req: NextRequest) {
       fd: 0, lateStrikes: 0, halfLwp: 0, lwpDays: 0, clDays: 0, elDays: 0, weekOffs: 0, holidays: 0, vacationDays: 0, strikeHalfDays: 0, totalCutDays: 0,
     };
     const totalCutDays = Number(s.totalCutDays || 0);
-    const perDaySalary = monthlySalary / 26;
+    // The salary over the days in that month (30, 31, 28…), the same rule
+    // the HR console uses. It was a flat 26.
+    const [yy, mm] = monthKey.split("-").map(Number);
+    const perDaySalary = monthlySalary / new Date(yy, mm, 0).getDate();
     const cutAmount = Math.round(perDaySalary * totalCutDays);
     const netPayable = Math.round(monthlySalary - cutAmount);
 

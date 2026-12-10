@@ -984,6 +984,10 @@ function isStudentHolidayDate(date){
 }
 function empByName(name){ const t = name?.trim().toLowerCase(); return state.employees.find(e => e.name_petpooja.trim().toLowerCase()===t); }
 function daysInMonth(yyyymm){ const [y,m] = yyyymm.split('-').map(Number); return new Date(y, m, 0).getDate(); }
+// One day's pay is the month's salary over the days in THAT month — 30 in
+// November, 31 in December, 28 in February. It was a flat 26 everywhere,
+// which docked about 15–20% more per cut day than the school's own rule.
+const perDayPay = (salary, yyyymm) => (Number(salary) || 0) / daysInMonth(yyyymm);
 function dateInMonth(yyyymm, d){ const [y,m] = yyyymm.split('-').map(Number); return `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`; }
 function dayOfWeek(iso){ return new Date(iso+"T00:00:00Z").getUTCDay(); }
 function dowName(d){ return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d]; }
@@ -3044,7 +3048,7 @@ function renderReports(){
   const dayMap = new Map();
   m.reconciledDays.filter(d => d.employee_id === viewingEmployeeId).forEach(d => dayMap.set(d.date, d));
 
-  const cutAmount = Math.round(((salaryOf(emp.id) || 0)/26) * summary.totalCutDays);
+  const cutAmount = Math.round(perDayPay(salaryOf(emp.id), month) * summary.totalCutDays);
   const netPayable = Math.round((salaryOf(emp.id) || 0) - cutAmount);
 
   // Late details sorted
@@ -3637,7 +3641,7 @@ function renderSalary(){
     return;
   }
   tbody.innerHTML = [...m.summaries].sort((a,b)=>a.employee.display_name.localeCompare(b.employee.display_name)).map(s => {
-    const sal = salaryOf(s.employee.id) || 0; const perDay = sal/26; const cutAmt = Math.round(perDay * s.totalCutDays); const net = Math.round(sal - cutAmt);
+    const sal = salaryOf(s.employee.id) || 0; const perDay = perDayPay(sal, state.activeMonth); const cutAmt = Math.round(perDay * s.totalCutDays); const net = Math.round(sal - cutAmt);
     return `<tr>
       <td class="font-medium">${s.employee.display_name}</td>
       <td>${inr(sal)}</td>
@@ -3882,7 +3886,7 @@ function renderPayouts(){
   const summaries = state.attendanceMonths[month]?.summaries || [];
   const netFor = new Map(summaries.map(s => {
     const sal = salaryOf(s.employee.id) || 0;
-    return [s.employee.id, Math.round(sal - Math.round((sal / 26) * s.totalCutDays))];
+    return [s.employee.id, Math.round(sal - Math.round(perDayPay(sal, month) * s.totalCutDays))];
   }));
 
   let staff = (state.employees || []).filter(e => e.is_active !== false);
@@ -3931,7 +3935,7 @@ function renderPayouts(){
 function exportSalaryCsv(){
   const m = state.attendanceMonths[state.activeMonth]; if (!m) return alert("No active import.");
   const headers = ["Name","Monthly Salary","Per Day","Full Days","Late Strikes","Strike Half Days","Half LWP","LWP Days","CL","EL","Total Cuts","Cut Amount","Net Payable"];
-  const rows = [...m.summaries].sort((a,b)=>a.employee.display_name.localeCompare(b.employee.display_name)).map(s => { const sal = salaryOf(s.employee.id) || 0; const perDay = sal/26; const cutAmt = Math.round(perDay*s.totalCutDays); const net = Math.round(sal-cutAmt); return [s.employee.display_name, sal, Math.round(perDay), s.fd, s.lateStrikes, s.strikeHalfDays, s.halfLwp, s.lwpDays, s.clDays, s.elDays, s.totalCutDays, cutAmt, net].join(','); });
+  const rows = [...m.summaries].sort((a,b)=>a.employee.display_name.localeCompare(b.employee.display_name)).map(s => { const sal = salaryOf(s.employee.id) || 0; const perDay = perDayPay(sal, state.activeMonth); const cutAmt = Math.round(perDay*s.totalCutDays); const net = Math.round(sal-cutAmt); return [s.employee.display_name, sal, Math.round(perDay), s.fd, s.lateStrikes, s.strikeHalfDays, s.halfLwp, s.lwpDays, s.clDays, s.elDays, s.totalCutDays, cutAmt, net].join(','); });
   const csv = [headers.join(','), ...rows].join('\n');
   const blob = new Blob([csv], { type:'text/csv' });
   const a = document.createElement('a');
