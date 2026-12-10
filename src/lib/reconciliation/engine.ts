@@ -230,9 +230,10 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     // comparison against NaN is false, and that person would record as
     // FullDay for ever with late_minutes stored as null: impossible to mark
     // late, impossible to dock, and nothing on screen to say why.
-    const sched = isSaturday
-      ? SATURDAY_REPORTING_MINUTES
-      : (Number(emp.reporting_minutes) || DEFAULT_REPORTING_MINUTES);
+    // The Saturday 9:00 is a concession for people who normally start
+    // earlier, never an earlier start for someone who normally comes later.
+    const own = Number(emp.reporting_minutes) || DEFAULT_REPORTING_MINUTES;
+    const sched = isSaturday ? Math.max(SATURDAY_REPORTING_MINUTES, own) : own;
 
     // One punch and not the other: she was here, the machine caught half of it.
     const forgotPunch = (inMin != null) !== (outMin != null);

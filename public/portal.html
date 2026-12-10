@@ -1003,7 +1003,8 @@ const LATE_GRACE_MIN = 10, HALF_LWP_THRESHOLD = 90, STRIKE_TO_HALF_DAY = 3, SAT_
 // quietly re-run at startup from the raw punches it already holds — no
 // re-upload, nobody having to know a "Re-run" button exists. Bump this whenever
 // the rules change.
-const ENGINE_VERSION = 7;   // v7: day care keeps its own hours — the school calendar is not theirs
+const ENGINE_VERSION = 8;   // v8: the uniform 9:00 on Saturdays and student holidays never makes anyone's start EARLIER than their own
+// v7: day care keeps its own hours — the school calendar is not theirs
 
 // Day care does not follow the school's calendar.
 //
@@ -1203,11 +1204,15 @@ function reconcile(rawRows, month){
     // Day care keeps its own hours on both (see isDayCare above).
     const dayCare = isDayCare(emp);
     const uniform9 = (isSat || stuHol) && !dayCare;
-    const sched = uniform9 ? SAT_REPORTING_MIN : emp.reporting_minutes;
+    // The uniform 9:00 is a concession for people who normally start earlier.
+    // It is not a new, earlier start for people who normally come at 9:30:
+    // taken literally it marked a 9:30 teacher 35 minutes late for walking in
+    // at 9:35 on a Saturday. Whichever is later wins.
+    const sched = uniform9 ? Math.max(SAT_REPORTING_MIN, emp.reporting_minutes) : emp.reporting_minutes;
     const schedNote = stuHol
       ? (dayCare
           ? `Student holiday "${stuHol.name||''}" — day care, reports at ${minToTime(emp.reporting_minutes)} as always`
-          : `Student holiday "${stuHol.name||''}" — uniform 9:00 AM`)
+          : `Student holiday "${stuHol.name||''}" — reports at ${minToTime(Math.max(SAT_REPORTING_MIN, emp.reporting_minutes))}`)
       : null;
     // One punch and not the other: she was here, the machine only caught half of it.
     const forgotPunch = (inMin != null) !== (outMin != null);
@@ -3071,7 +3076,7 @@ function renderReports(){
       </header>
       <table>
         <thead><tr><th>Date</th><th>Day</th><th>Reporting time</th><th>Punched in</th><th>Late by</th><th>Result</th><th></th></tr></thead>
-        <tbody>${lateDetails.map(d => { const dow = dayOfWeek(d.date); const sched = d.sched != null ? d.sched : ((dow===6 && !isDayCare(emp)) ? SAT_REPORTING_MIN : emp.reporting_minutes); const isStu = isStudentHolidayDate(d.date); return `<tr>
+        <tbody>${lateDetails.map(d => { const dow = dayOfWeek(d.date); const sched = d.sched != null ? d.sched : ((dow===6 && !isDayCare(emp)) ? Math.max(SAT_REPORTING_MIN, emp.reporting_minutes) : emp.reporting_minutes); const isStu = isStudentHolidayDate(d.date); return `<tr>
           <td class="font-medium">${fmtDateShort(d.date)}</td>
           <td class="text-gray-600">${dowName(dow)}${dow===6?' (Sat)':''}${isStu?' <span class="badge b-hol" style="font-size:9px">student-hol</span>':''}</td>
           <td class="text-gray-600">${minToTime(sched)}</td>
