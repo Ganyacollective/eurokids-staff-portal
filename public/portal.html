@@ -3072,7 +3072,7 @@ function renderReports(){
     <div class="bg-white border border-gray-200 rounded-2xl overflow-hidden mb-6">
       <header class="px-5 py-4 border-b border-gray-200 flex items-center justify-between">
         <h2 class="text-sm font-semibold">Late strikes (${lateDetails.length})</h2>
-        <span class="text-xs text-gray-500">Reporting time: ${minToTime(emp.reporting_minutes)} · Saturdays: 9:00 AM</span>
+        <span class="text-xs text-gray-500">Reporting time: ${minToTime(emp.reporting_minutes)}${isDayCare(emp) ? '' : ` · Saturdays &amp; student holidays: ${minToTime(Math.max(SAT_REPORTING_MIN, emp.reporting_minutes))}`}</span>
       </header>
       <table>
         <thead><tr><th>Date</th><th>Day</th><th>Reporting time</th><th>Punched in</th><th>Late by</th><th>Result</th><th></th></tr></thead>
