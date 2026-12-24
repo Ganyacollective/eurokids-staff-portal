@@ -71,6 +71,7 @@ export default function Header() {
             EuroKids JMD Enclave
           </Link>
           <div className="nav-links">{links.map(item)}</div>
+          {!kioskKey && <a className="nav-cta" href="/#visit">Book a visit</a>}
           <button
             className="nav-toggle"
             aria-expanded={open}

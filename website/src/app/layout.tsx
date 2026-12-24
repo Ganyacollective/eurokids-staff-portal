@@ -142,57 +142,6 @@ const SCHOOL_JSONLD = {
   },
 };
 
-// Half a laurel wreath, drawn rather than shipped as an image.
-//
-// The first version of this was two CSS pseudo-elements with a rounded corner
-// each, which read as stray brackets around the text rather than as laurels.
-// A branch needs a stem and leaves, and that is a path, not a border radius.
-//
-// One component, mirrored with a transform for the right-hand side, so the two
-// sides can never drift apart.
-function Laurel({ flip = false }: { flip?: boolean }) {
-  // Six leaves climbing the outside of the stem. Each is the same ellipse,
-  // walked up the curve and turned to sit against it.
-  const leaves: Array<[number, number, number]> = [
-    [11.5, 37, -62],
-    [8.4, 31, -74],
-    [6.6, 24.5, -86],
-    [6.4, 18, -98],
-    [8, 11.8, -112],
-    [11, 6.4, -126],
-  ];
-  return (
-    <svg
-      className="laurel"
-      viewBox="0 0 22 44"
-      width="13"
-      height="26"
-      aria-hidden="true"
-      style={flip ? { transform: "scaleX(-1)" } : undefined}
-    >
-      <path
-        d="M16.5 42.5C8.5 37 5 29 5.6 20.5 6.1 12.6 10.4 6 16 1.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        opacity="0.9"
-      />
-      {leaves.map(([x, y, a], i) => (
-        <ellipse
-          key={i}
-          cx="0"
-          cy="0"
-          rx="4.1"
-          ry="1.85"
-          fill="currentColor"
-          transform={`translate(${x} ${y}) rotate(${a})`}
-        />
-      ))}
-    </svg>
-  );
-}
-
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
@@ -216,46 +165,53 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 us", "More" — which is a sitemap, not a closing argument. The
                 real one closes with the thing a parent is deciding about:
                 admissions are open, here is why us, follow us. */}
+            {/* The close of every page: the decision a parent is making,
+                in the biggest type on the site, and the two ways to act on
+                it. Then the facts that tip it, then the directory. */}
             <div className="foot-top">
-              {/* On white, because the logo's own lettering is EuroKids blue
-                  and it disappears into the red otherwise. */}
-              <span className="foot-logo">
-                <img
-                  src="https://saqefzgnvznuurupqpsw.supabase.co/storage/v1/object/public/site/brand/eurokids-logo.png"
-                  alt="EuroKids Pre-School"
-                />
-              </span>
-              <p className="foot-name">Eurokids JMD Enclave</p>
-              <h2 className="foot-cta">Admissions open {admissionsYear()}</h2>
-              <p className="foot-sub">Choose the best.</p>
+              <p className="foot-kicker">EuroKids JMD Enclave · Undri, Pune</p>
+              <h2 className="foot-cta">Admissions open<br /><span>{admissionsYear()}</span></h2>
+              <div className="foot-do">
+                <a className="foot-btn foot-btn-solid" href="/#visit">Book a visit</a>
+                <a className="foot-btn" href={SCHOOL.phoneHref}>Call {SCHOOL.phone}</a>
+                <a className="foot-btn" href={SCHOOL.whatsappHref} target="_blank" rel="noopener noreferrer">WhatsApp</a>
+              </div>
             </div>
 
-            {/* The four claims the old site closed with. They are the reason
-                a parent comparing three preschools picks this one, so they
-                belong above the legal line rather than buried on a page. */}
-            <ul className="foot-awards">
-              {[
-                <>Best Ambience Award</>,
-                <><b>№1</b> Preschool In Undri</>,
-                <>5000 Sqft Play Area</>,
-                <>250+ 5-star reviews</>,
-              ].map((claim, i) => (
-                <li key={i}>
-                  <Laurel />
-                  <span>{claim}</span>
-                  <Laurel flip />
-                </li>
-              ))}
+            <ul className="foot-stats">
+              <li><b>{SCHOOL.award}</b><span>Award</span></li>
+              <li><b>{SCHOOL.playArea}</b><span>Play area</span></li>
+              <li><b>Since {SCHOOL.founded}</b><span>In JMD Enclave</span></li>
+              <li><b>{SCHOOL.reviews}</b><span>Google reviews</span></li>
             </ul>
 
-            <a
-              className="foot-follow"
-              href="https://www.instagram.com/eurokidsjmdenclave/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Follow Us
-            </a>
+            <div className="foot-cols">
+              <div>
+                <h4>Visit</h4>
+                <p>{SCHOOL.street}<br />{SCHOOL.locality} {SCHOOL.postcode}</p>
+                <a href={SCHOOL.maps} target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
+              </div>
+              <div>
+                <h4>Contact</h4>
+                <a href={SCHOOL.phoneHref}>{SCHOOL.phone}</a>
+                <a href={`mailto:${SCHOOL.email}`}>{SCHOOL.email}</a>
+                <a href={SCHOOL.instagram} target="_blank" rel="noopener noreferrer">Instagram</a>
+              </div>
+              <div>
+                <h4>Parents</h4>
+                <a href="/makeapayment">Make a payment</a>
+                <a href="/programmes">Programmes</a>
+                <a href="/daycare-in-undri">Day care</a>
+                <a href="/faq">Questions parents ask</a>
+              </div>
+              <div>
+                <h4>School</h4>
+                <a href="/summercamp">Summer camp</a>
+                <a href="/annual-function">Annual function</a>
+                <a href="/contact-us">Contact us</a>
+                <a href="https://admin.eurokidsjmdenclave.org/staff">For teachers</a>
+              </div>
+            </div>
 
             {/* Internal links, which are how a search engine finds the
                 pages that are not in the top nav — and how a parent who

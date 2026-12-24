@@ -31,16 +31,24 @@ const EVERYTHING_ELSE = "https://pages.razorpay.com/pl_QPss3eP6Cae3Pp/view";
 export default function PayPage() {
   return (
     <div className="wrap pay">
-      <PageHead eyebrow="Fees" title="Make a payment" />
+      <PageHead eyebrow="Fees" title="Make a payment" lead="Pay securely online by UPI, card or net banking." />
 
-      <div className="pay-buttons" data-reveal>
-        <a className="pay-btn" href={ADMISSION} target="_blank" rel="noopener noreferrer">
-          Pay for admission form
+      <div className="pay-grid">
+        <a className="pay-card pay-card-red" href={ADMISSION} target="_blank" rel="noopener noreferrer" data-reveal>
+          <span className="pay-tag">01</span>
+          <span className="pay-name">Admission form</span>
+          <span className="pay-what">The admission form fee for a new child.</span>
+          <span className="pay-go">Pay now <i aria-hidden>→</i></span>
         </a>
-        <a className="pay-btn" href={EVERYTHING_ELSE} target="_blank" rel="noopener noreferrer">
-          Pay for daycare or others
+        <a className="pay-card pay-card-ink" href={EVERYTHING_ELSE} target="_blank" rel="noopener noreferrer" data-reveal style={{ ["--i" as string]: 1 }}>
+          <span className="pay-tag">02</span>
+          <span className="pay-name">Day care &amp; other fees</span>
+          <span className="pay-what">Day care, events, summer camp and anything else.</span>
+          <span className="pay-go">Pay now <i aria-hidden>→</i></span>
         </a>
       </div>
+      <p className="pay-note">Payments are handled by Razorpay for Veena Educational Services, which runs EuroKids JMD Enclave.
+        You get a receipt by email straight away.</p>
     </div>
   );
 }
