@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import PageHead from "@/components/PageHead";
-import { SCHOOL } from "@/lib/local";
+import { SCHOOL, admissionsYear } from "@/lib/local";
 
 export const metadata: Metadata = {
   title: "Questions parents ask",
@@ -150,7 +150,7 @@ const QA: Array<{ q: string; a: React.ReactNode; plain: string; g?: string }> = 
     a:<>Ours is <a href={SCHOOL.phoneHref}>{SCHOOL.phone}</a>. Directory sites mix the Undri branches up constantly — if you reached someone else, ring us and we will point you at the right centre.</> },
   // ── Admissions ──
   { g:"Admissions", q:"When do admissions for 26–27 open?",
-    plain:"Admissions for 2026-27 are open now. Visit the school, take an admission form, and we confirm a place.",
+    plain:`Admissions for ${admissionsYear()} are open now. Visit the school, take an admission form, and we confirm a place.`,
     a:<>They are open now. Visit, take a form, and we confirm the place. You can <a href="/makeapayment">pay the admission form fee online</a>.</> },
   { g:"Admissions", q:"What age can my child start?",
     plain:"Play Group takes children from about 1.5 years. Day care takes children from 1.5 to 10 years.",

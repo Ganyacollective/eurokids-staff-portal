@@ -3,7 +3,7 @@ import { Inter, Inter_Tight } from "next/font/google";
 import Header from "@/components/Header";
 import Reveal from "@/components/Reveal";
 import Crumbs from "@/components/Crumbs";
-import { SCHOOL } from "@/lib/local";
+import { SCHOOL, admissionsYear } from "@/lib/local";
 import "./globals.css";
 
 // The two faces the current site uses: Inter Tight for headings, Inter for
@@ -19,12 +19,12 @@ export const metadata: Metadata = {
     template: "%s | EuroKids JMD Enclave",
   },
   description:
-    "EuroKids JMD Enclave, Undri — preschool and day care in Pune. Est. 2017, trusted by 3000+ parents, 5,000 sq ft of play area. Admissions open for 26-27.",
+    `EuroKids JMD Enclave, Undri — preschool and day care in Pune. Est. 2017, 5,000 sq ft of play area. Admissions open for ${admissionsYear()}.`,
   openGraph: {
     type: "website",
     siteName: "EuroKids JMD Enclave",
     title: "EuroKids JMD Enclave | Best Preschool in Undri",
-    description: "Preschool and day care in Undri, Pune. Admissions open for 26-27.",
+    description: `Preschool and day care in Undri, Pune. Admissions open for ${admissionsYear()}.`,
   },
   robots: { index: true, follow: true },
   // Without a manifest and an apple-touch-icon, Safari's "Add to Home Screen"
@@ -226,7 +226,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 />
               </span>
               <p className="foot-name">Eurokids JMD Enclave</p>
-              <h2 className="foot-cta">Admissions Open 26-27</h2>
+              <h2 className="foot-cta">Admissions open {admissionsYear()}</h2>
               <p className="foot-sub">Choose the best.</p>
             </div>
 

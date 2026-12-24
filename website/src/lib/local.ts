@@ -113,3 +113,12 @@ export const PROGRAMMES = [
       "Before school, after school, or the whole day. Meals, nap, homework help and supervised play, for families where both parents work full time.",
   },
 ] as const;
+
+// The year a family enquiring today is joining for. From October the
+// school is admitting for the next April, so that is the year to advertise;
+// worked out from the date so it moves on by itself.
+export function admissionsYear(d = new Date()): string {
+  const m = d.getMonth() + 1, y = d.getFullYear();
+  const start = m >= 10 ? y + 1 : m <= 3 ? y : y;   // Oct–Dec: next April; Jan–Sep: this calendar year's April
+  return `${start}-${String(start + 1).slice(2)}`;
+}
